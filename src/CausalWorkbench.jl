@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: MIT
+
+"""
+    CausalWorkbench
+
+Interactive causal modelling workbench for *Causal Dynamics of Complex Systems*,
+mounting `DAGMakie.jl`'s browser DAG Studio alongside `CausalDynamics.jl`
+temporal unrolling, executable shared-`U` counterfactual simulation, data
+falsification, certificate-gated `CausalTargeted.jl` estimation, zero-server
+Quarto HTML widgets, and a local JSON-RPC 2.0 / MCP agent command bus.
+"""
+module CausalWorkbench
+
+using DAGMakie
+using CausalDynamics
+using CausalInference
+using CausalTargeted
+using DataFrames
+using Graphs
+using LinearAlgebra
+using Random
+using Statistics
+using Bonito: Bonito, DOM, Observable, @js_str, on
+
+include("temporal_bridge.jl")
+include("simulation_bridge.jl")
+include("data_bridge.jl")
+include("estimation_bridge.jl")
+include("temporal_panel.jl")
+include("simulation_panel.jl")
+include("data_panel.jl")
+include("quarto_export.jl")
+include("mcp_bridge.jl")
+include("shared_workbench.jl")
+
+function __init__()
+    DAGMakie._STUDIO_ENHANCER[] = _workbench_dag_studio
+    return nothing
+end
+
+export to_temporal_spec, from_temporal_spec, unroll_state, diagnose_longitudinal_query
+export to_temporal_julia_code, workbench_temporal_payload
+export NodeMechanism, ExecutableIntervention, simulate_workbench
+export workbench_simulation_payload
+export bind_data_columns, implied_independences, test_implications
+export estimate_from_workbench, to_estimation_julia_code, workbench_data_payload
+export export_quarto_widget, write_quarto_widget
+export WorkbenchAgentSession, mcp_tool_schemas, handle_jsonrpc, serve_mcp_stdio
+export SharedWorkbenchRoom, SharedWorkbenchHandle, save_room, load_room
+export dispatch_shared_command!, shared_workbench, share_workbench
+export temporal_panel, simulation_panel, data_panel, workbench_drawer_panel
+export enable_temporal_feedback!, causal_workbench, dag_studio
+
+end # module

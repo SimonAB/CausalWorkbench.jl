@@ -1,0 +1,629 @@
+# SPDX-License-Identifier: MIT
+
+"""
+    save_room(path::AbstractString, state::DAGState) -> String
+
+Persist a `DAGState` (semantics, layout, orthogonal metadata, edges with lags,
+and query roles/estimand) as JSON to `path`.
+"""
+function save_room(path::AbstractString, state::DAGState)
+    payload = (;
+        version = 1,
+        graph_kind = string(state.semantics.graph_kind),
+        nodes = [
+            (;
+                id = id.value,
+                label = state.semantics.nodes[id].label,
+                node_type = string(state.semantics.nodes[id].node_type),
+                position = [state.layout[id][1], state.layout[id][2]],
+                metadata = _serialise_node_metadata(state.semantics.nodes[id].metadata),
+            ) for id in state.semantics.order
+        ],
+        edges = [
+            (;
+                src = e.src.value,
+                dst = e.dst.value,
+                type = string(e.edge_type),
+                lag = e.lag,
+            ) for e in state.semantics.edges
+        ],
+        query = (;
+            exposure = [id.value for id in state.query.exposure],
+            outcome = [id.value for id in state.query.outcome],
+            conditioning = [id.value for id in state.query.conditioning],
+            latent = [id.value for id in state.query.latent],
+            intervention_preview = [id.value for id in state.query.intervention_preview],
+            estimand = string(state.query.estimand),
+        ),
+    )
+    tmp = string(path, ".tmp")
+    write(tmp, Bonito.JSON.json(_sanitise_json(payload)))
+    mv(tmp, path; force = true)
+    return String(path)
+end
+
+function _serialise_node_metadata(meta::AbstractDict)
+    out = Dict{String, Any}()
+    for (k, v) in meta
+        ks = string(k)
+        if v isa NodeMechanism
+            out[ks] = Dict{String, Any}(
+                "intercept" => v.intercept,
+                "noise_sd" => v.noise_sd,
+                "link" => string(v.link),
+                "weights" => Dict(string(wk) => wv for (wk, wv) in v.weights),
+            )
+        elseif v isa CausalDynamics.PointwiseSupport
+            out[ks] = "pointwise"
+        elseif v isa CausalDynamics.GlobalSupport
+            out[ks] = "global"
+        elseif v isa CausalDynamics.FromOnsetSupport
+            out[ks] = "from_onset"
+            out["onset_time"] = v.onset
+        elseif v isa CausalDynamics.ReferentSpec
+            out[ks] = string(v.id)
+        elseif v isa Symbol
+            out[ks] = string(v)
+        elseif v isa Union{Real, AbstractString, Bool, Nothing}
+            out[ks] = v
+        else
+            out[ks] = string(v)
+        end
+    end
+    return out
+end
+
+function _parse_node_type_str(s::AbstractString)
+    for nt in instances(NodeType)
+        string(nt) == s && return nt
+    end
+    return Observed
+end
+
+"""
+    load_room(path::AbstractString) -> DAGState
+
+Load a persisted JSON room file created by [`save_room`](@ref) back into a
+validated `DAGState`.
+"""
+function load_room(path::AbstractString)
+    raw = Bonito.JSON.parse(read(path, String))
+    raw isa AbstractDict || throw(ArgumentError("Room file must contain a JSON object."))
+    gk = Symbol(string(get(raw, "graph_kind", "digraph")))
+    state = DAGState(; graph_kind = gk)
+
+    for nd in get(raw, "nodes", Any[])
+        id = NodeID(string(nd["id"]))
+        label = string(nd["label"])
+        nt = _parse_node_type_str(string(get(nd, "node_type", "Observed")))
+        pos_raw = get(nd, "position", [0.0, 0.0])
+        pos = (Float64(pos_raw[1]), Float64(pos_raw[2]))
+        meta = Dict{Symbol, Any}()
+        for (k, v) in get(nd, "metadata", Dict{String, Any}())
+            ks = Symbol(k)
+            if ks === :mechanism && v isa AbstractDict
+                meta[ks] = _parse_mechanism(Dict(:mechanism => v))
+            elseif ks in (:temporal_support, :value_representation, :referent_id) && v isa AbstractString
+                sv = strip(v)
+                isempty(sv) || (meta[ks] = Symbol(sv))
+            else
+                meta[ks] = v
+            end
+        end
+        apply_command!(state, AddNode(id, label; node_type = nt, position = pos, metadata = meta))
+    end
+
+    for e in get(raw, "edges", Any[])
+        et = string(get(e, "type", "Directed")) == "Bidirected" ? Bidirected : Directed
+        lag = get(e, "lag", nothing)
+        lag_val = lag === nothing ? nothing : Int(lag)
+        apply_command!(state, AddEdge(NodeID(string(e["src"])), NodeID(string(e["dst"])); edge_type = et, lag = lag_val))
+    end
+
+    qraw = get(raw, "query", Dict{String, Any}())
+    ids_of(k) = [NodeID(string(v)) for v in get(qraw, k, Any[])]
+    est = Symbol(string(get(qraw, "estimand", "total")))
+    apply_command!(state, SetQuery(DAGQuery(
+        ids_of("exposure"), ids_of("outcome"), ids_of("conditioning"),
+        ids_of("latent"), ids_of("intervention_preview"), est,
+    )))
+    empty!(state.history.undo)
+    empty!(state.history.redo)
+    return state
+end
+
+"""
+    SharedWorkbenchRoom(state; data=nothing, persist_path=nothing, token=nothing)
+
+Multi-client collaborative room holding one shared `DAGMakie` `StudioSession`
+and broadcasting accepted edits to every connected browser tab in real time.
+"""
+mutable struct SharedWorkbenchRoom
+    studio::Any
+    data::Union{Nothing, DataFrames.DataFrame}
+    persist_path::Union{Nothing, String}
+    token::Union{Nothing, String}
+    subscribers::Dict{String, Observable{String}}
+    connected_count::Observable{Int}
+    lock::ReentrantLock
+end
+
+function SharedWorkbenchRoom(
+    state::DAGState = DAGState(; graph_kind = :digraph);
+    data::Union{Nothing, DataFrames.DataFrame} = nothing,
+    persist_path::Union{Nothing, AbstractString} = nothing,
+    token::Union{Nothing, AbstractString} = nothing,
+)
+    ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+    ext === nothing && throw(ArgumentError("Load Bonito before creating a SharedWorkbenchRoom."))
+    seed = if persist_path !== nothing && isfile(persist_path)
+        load_room(persist_path)
+    else
+        deepcopy(state)
+    end
+    studio = ext.StudioSession(seed)
+    p = persist_path === nothing ? nothing : String(persist_path)
+    t = token === nothing || isempty(strip(String(token))) ? nothing : strip(String(token))
+    return SharedWorkbenchRoom(studio, data, p, t, Dict{String, Observable{String}}(), Observable(0), ReentrantLock())
+end
+
+function _register_subscriber!(room::SharedWorkbenchRoom, client_id::String, responses::Observable{String})
+    lock(room.lock) do
+        room.subscribers[client_id] = responses
+        room.connected_count[] = length(room.subscribers)
+    end
+    return nothing
+end
+
+function _unregister_subscriber!(room::SharedWorkbenchRoom, client_id::String)
+    lock(room.lock) do
+        delete!(room.subscribers, client_id)
+        room.connected_count[] = length(room.subscribers)
+    end
+    return nothing
+end
+
+function _check_room_token(room::SharedWorkbenchRoom, request)
+    room.token === nothing && return true
+    request === nothing && return false
+    target = hasproperty(request, :target) ? String(request.target) : string(request)
+    qidx = findfirst('?', target)
+    qidx === nothing && return false
+    for part in split(target[qidx+1:end], '&')
+        kv = split(part, '='; limit = 2)
+        length(kv) == 2 || continue
+        kv[1] == "token" && kv[2] == room.token && return true
+    end
+    return false
+end
+
+"""
+    dispatch_shared_command!(room::SharedWorkbenchRoom, client_id::String, raw::AbstractString)
+
+Apply a studio JSON command to the shared `room` and broadcast accepted state
+snapshots to all other connected clients. Stale-revision rejections include the
+current snapshot so lagging tabs resync automatically.
+"""
+function dispatch_shared_command!(room::SharedWorkbenchRoom, client_id::String, raw::AbstractString)
+    ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+    reply, broadcast_json, peers = lock(room.lock) do
+        res = ext.studio_request(room.studio, raw)
+        if hasproperty(res, :error)
+            # Attach latest snapshot so a client with a stale revision resyncs cleanly.
+            snap = hasproperty(res, :snapshot) && res.snapshot !== nothing ?
+                res.snapshot : ext.studio_snapshot(room.studio)
+            synced = merge(res, (; snapshot = snap))
+            return synced, nothing, Tuple{String, Observable{String}}[]
+        elseif hasproperty(res, :snapshot) && res.snapshot !== nothing
+            room.persist_path !== nothing && save_room(room.persist_path, room.studio.state)
+            bcast = Bonito.JSON.json((;
+                snapshot = res.snapshot,
+                diff = hasproperty(res, :diff) ? res.diff : nothing,
+            ))
+            others = [(cid, obs) for (cid, obs) in room.subscribers if cid != client_id]
+            return res, bcast, others
+        end
+        return res, nothing, Tuple{String, Observable{String}}[]
+    end
+
+    origin = lock(room.lock) do
+        get(room.subscribers, client_id, nothing)
+    end
+    origin !== nothing && (origin[] = Bonito.JSON.json(reply))
+    if broadcast_json !== nothing
+        for (_, peer_obs) in peers
+            try
+                peer_obs[] = broadcast_json
+            catch
+                # Ignore disconnected peer; session close cleans up subscribers.
+            end
+        end
+    end
+    return reply
+end
+
+function _apply_shared_feedback!(
+    room::SharedWorkbenchRoom,
+    client_id::AbstractString,
+    src::NodeID,
+    dst::NodeID,
+    lag::Int,
+)
+    ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+    snap, peers, origin = lock(room.lock) do
+        enable_temporal_feedback!(room.studio.state, src, dst; lag = lag)
+        if room.persist_path !== nothing
+            save_room(room.persist_path, room.studio.state)
+        end
+        s = ext.studio_snapshot(room.studio)
+        p = [(cid, obs) for (cid, obs) in room.subscribers if cid != client_id]
+        o = get(room.subscribers, client_id, nothing)
+        (s, p, o)
+    end
+    payload = Bonito.JSON.json((; snapshot = snap, broadcast = true))
+    origin !== nothing && (origin[] = Bonito.JSON.json((; snapshot = snap)))
+    for (_, peer_obs) in peers
+        try
+            peer_obs[] = payload
+        catch
+        end
+    end
+    return snap
+end
+
+function _broadcast_shared_snapshot!(
+    room::SharedWorkbenchRoom,
+    client_id::AbstractString,
+)
+    ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+    snap, peers, origin = lock(room.lock) do
+        if room.persist_path !== nothing
+            save_room(room.persist_path, room.studio.state)
+        end
+        s = ext.studio_snapshot(room.studio)
+        p = [(cid, obs) for (cid, obs) in room.subscribers if cid != client_id]
+        o = get(room.subscribers, client_id, nothing)
+        (s, p, o)
+    end
+    payload = Bonito.JSON.json((; snapshot = snap, broadcast = true))
+    origin !== nothing && (origin[] = Bonito.JSON.json((; snapshot = snap)))
+    for (_, peer_obs) in peers
+        try
+            peer_obs[] = payload
+        catch
+        end
+    end
+    return snap
+end
+
+function _demote_shared_to_dag!(
+    room::SharedWorkbenchRoom,
+    client_id::AbstractString,
+)
+    changed = lock(room.lock) do
+        _demote_to_dag_in_place!(room.studio.state)
+    end
+    changed || return false
+    _broadcast_shared_snapshot!(room, client_id)
+    return true
+end
+
+function _shared_workbench_app(
+    room::SharedWorkbenchRoom;
+    horizon::Int = 3,
+    title::AbstractString = "Shared Causal Workbench",
+    initial_open::Bool = true,
+)
+    ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+    studio_assets = ext.ASSETS
+    script = Bonito.JSCode([Bonito.JSString(read(joinpath(studio_assets, "studio.js"), String))])
+    style = read(joinpath(studio_assets, "studio.css"), String)
+    drawer = workbench_drawer_panel(; horizon = horizon, data = room.data, initial_open = initial_open, room = room)
+
+    return Bonito.App(; title = String(title)) do session, request
+        if !_check_room_token(room, request)
+            return DOM.div(
+                DOM.h2("Access token required"),
+                DOM.p("Append ?token=<room-token> to the URL to join this shared Causal Workbench session.");
+                style = "font-family:system-ui,sans-serif;max-width:520px;margin:4rem auto;padding:1.5rem;border:1px solid #b6c2ce;border-radius:8px;color:#24303d;",
+            )
+        end
+
+        client_id = string(session.id)
+        commands = Observable("")
+        init_snapshot = lock(room.lock) do
+            ext.studio_snapshot(room.studio)
+        end
+        responses = Observable(Bonito.JSON.json((; snapshot = init_snapshot)))
+        _register_subscriber!(room, client_id, responses)
+
+        on(session, commands) do raw
+            isempty(raw) && return
+            dispatch_shared_command!(room, client_id, raw)
+        end
+        on(session.on_close) do closed
+            closed && _unregister_subscriber!(room, client_id)
+        end
+
+        presence_text = map(n -> n == 1 ? "Live shared room · 1 editor connected" : "Live shared room · $n editors connected", room.connected_count)
+        banner = DOM.div(
+            presence_text;
+            style = "max-width:1440px;margin:.75rem auto 0;padding:.4rem 1rem;font:600 .86rem/1.4 system-ui,sans-serif;color:#1f3a52;",
+        )
+
+        host = DOM.div()
+        Bonito.onload(session, host, js"""
+            (element) => {
+                $(script)
+                mountStudio(element, $(commands), $(responses));
+            }
+        """)
+
+        right_col = drawer(session, room.studio, commands, responses)
+        return DOM.div(
+            DOM.style(style),
+            banner,
+            DOM.div(host, right_col; class = initial_open ? "dag-workbench-layout" : "dag-workbench-layout cw-collapsed"),
+        )
+    end
+end
+
+"""
+    shared_workbench(state_or_room; port=8091, horizon=3, data=nothing,
+        proxy_url=nothing, token=nothing, persist_path=nothing,
+        title="Shared Causal Workbench") -> Bonito.Server
+
+Serve a live multi-editor Causal Workbench where all connected browser tabs
+share one validated `DAGState` and receive real-time broadcasts on every edit.
+
+Set `proxy_url = "https://<host>.<tailnet>.ts.net"` when exposing through
+Tailscale Funnel/Serve or Cloudflare Tunnel so remote WebSockets use `wss://`.
+Pass `token` to require `?token=<token>` on incoming URLs, and `persist_path`
+to auto-save/reload the room JSON across restarts.
+"""
+function shared_workbench(
+    room::SharedWorkbenchRoom;
+    port::Int = 8091,
+    horizon::Int = 3,
+    proxy_url::Union{Nothing, AbstractString} = nothing,
+    title::AbstractString = "Shared Causal Workbench",
+)
+    1 <= port <= 65535 || throw(ArgumentError("port must lie in 1:65535."))
+    app = _shared_workbench_app(room; horizon, title)
+    purl = proxy_url === nothing ? nothing : rstrip(String(proxy_url), '/')
+    return Bonito.Server(app, "127.0.0.1", port; proxy_url = purl)
+end
+
+function shared_workbench(
+    state::DAGState = DAGState(; graph_kind = :digraph);
+    port::Int = 8091,
+    horizon::Int = 3,
+    data::Union{Nothing, DataFrames.DataFrame} = nothing,
+    proxy_url::Union{Nothing, AbstractString} = nothing,
+    token::Union{Nothing, AbstractString} = nothing,
+    persist_path::Union{Nothing, AbstractString} = nothing,
+    title::AbstractString = "Shared Causal Workbench",
+)
+    room = SharedWorkbenchRoom(state; data, persist_path, token)
+    return shared_workbench(room; port, horizon, proxy_url, title)
+end
+
+function _find_tailscale_bin()
+    bin = Sys.which("tailscale")
+    bin !== nothing && return bin
+    mac_bin = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    isfile(mac_bin) && return mac_bin
+    return nothing
+end
+
+function _tailscale_dns_name(bin::AbstractString)
+    raw = read(`$bin status --json`, String)
+    parsed = Bonito.JSON.parse(raw)
+    self_info = get(parsed, "Self", Dict{String, Any}())
+    dns = rstrip(string(get(self_info, "DNSName", "")), '.')
+    isempty(dns) && throw(ArgumentError("Tailscale DNSName is empty; enable MagicDNS in your Tailscale Admin Console."))
+    return dns
+end
+
+_random_room_token() = "cdcs-" * string(rand(UInt32); base = 16, pad = 8)
+
+"""
+    SharedWorkbenchHandle
+
+Handle returned by [`share_workbench`](@ref), holding the running Bonito
+`server`, shared `room`, `url`, and Tailscale `mode` (`:local`, `:serve`, or
+`:funnel`). Call `close(handle)` to stop both the Julia server and the
+Tailscale proxy cleanly.
+"""
+mutable struct SharedWorkbenchHandle
+    server::Any
+    room::SharedWorkbenchRoom
+    url::String
+    local_url::String
+    port::Int
+    mode::Symbol
+    tailscale_bin::Union{Nothing, String}
+    closed::Bool
+end
+
+function Base.show(io::IO, h::SharedWorkbenchHandle)
+    status = h.closed ? "closed" : "running"
+    print(io, "SharedWorkbenchHandle($status, mode=:$(h.mode), url=$(repr(h.url)))")
+end
+
+"""
+    close(handle::SharedWorkbenchHandle)
+
+Shut down the Bonito server and disable the Tailscale Funnel/Serve proxy if
+active. Safe to call multiple times.
+"""
+function Base.close(h::SharedWorkbenchHandle)
+    h.closed && return nothing
+    h.closed = true
+    try
+        close(h.server)
+    catch
+    end
+    if h.tailscale_bin !== nothing && h.mode in (:funnel, :serve)
+        sub = h.mode === :funnel ? "funnel" : "serve"
+        try
+            run(pipeline(`$(h.tailscale_bin) $sub --https=443 off`; stdout = devnull, stderr = devnull))
+        catch
+        end
+    end
+    return nothing
+end
+
+"""
+    share_workbench(state = DAGState(; graph_kind = :digraph);
+        mode = :funnel, port = 8091, horizon = 3, data = nothing,
+        token = :auto, persist_path = nothing, title = "Shared Causal Workbench")
+        -> SharedWorkbenchHandle
+
+One-call launcher to start a collaborative Causal Workbench and optionally
+expose it over HTTPS via Tailscale directly from Julia:
+- `mode = :funnel`: public HTTPS via `tailscale funnel --bg <port>` (collaborators need no Tailscale; auto-generates a `?token=` guard by default).
+- `mode = :serve`: private HTTPS via `tailscale serve --bg <port>` (tailnet members only).
+- `mode = :local`: local-only `http://127.0.0.1:<port>` (no Tailscale required).
+
+Call `close(handle)` to switch both the server and Tailscale off cleanly.
+"""
+function share_workbench(
+    state::DAGState = DAGState(; graph_kind = :digraph);
+    mode::Symbol = :funnel,
+    port::Int = 8091,
+    horizon::Int = 3,
+    data::Union{Nothing, DataFrames.DataFrame} = nothing,
+    token::Union{Nothing, Symbol, AbstractString} = :auto,
+    persist_path::Union{Nothing, AbstractString} = nothing,
+    title::AbstractString = "Shared Causal Workbench",
+)
+    mode in (:local, :serve, :funnel) ||
+        throw(ArgumentError("mode must be :local, :serve, or :funnel, got $(repr(mode))."))
+    resolved_token = if token === :auto
+        mode === :funnel ? _random_room_token() : nothing
+    elseif token === nothing
+        nothing
+    else
+        s = strip(String(token))
+        isempty(s) ? nothing : s
+    end
+
+    ts_bin = nothing
+    proxy_url = nothing
+    if mode in (:serve, :funnel)
+        ts_bin = _find_tailscale_bin()
+        ts_bin === nothing && throw(ArgumentError(
+            "Tailscale CLI not found. Install Tailscale (e.g. `brew install --cask tailscale`) or use `mode = :local`.",
+        ))
+        dns = _tailscale_dns_name(ts_bin)
+        proxy_url = "https://" * dns
+    end
+
+    room = SharedWorkbenchRoom(state; data, persist_path, token = resolved_token)
+    server = shared_workbench(room; port, horizon, proxy_url, title)
+
+    if ts_bin !== nothing
+        sub = mode === :funnel ? "funnel" : "serve"
+        try
+            run(`$ts_bin $sub --bg $port`)
+        catch err
+            try; close(server); catch; end
+            rethrow(err)
+        end
+    end
+
+    suffix = resolved_token === nothing ? "" : "/?token=$resolved_token"
+    local_url = "http://127.0.0.1:$port$suffix"
+    public_url = proxy_url === nothing ? local_url : proxy_url * suffix
+    handle = SharedWorkbenchHandle(server, room, public_url, local_url, port, mode, ts_bin, false)
+    atexit(() -> close(handle))
+    println("Shared Causal Workbench ready ($mode):")
+    println("  URL:   ", public_url)
+    proxy_url !== nothing && println("  Local: ", local_url)
+    println("  Stop:  close(handle)")
+    return handle
+end
+
+function _is_temporal_state(state::DAGState)
+    state.semantics.graph_kind === :digraph && return true
+    any(e -> something(e.lag, 0) != 0, state.semantics.edges) && return true
+    return any(nd -> haskey(nd.metadata, :temporal_support) || haskey(nd.metadata, :mechanism),
+               values(state.semantics.nodes))
+end
+
+function _workbench_dag_studio(
+    state::DAGState;
+    port::Int = 8090,
+    panels = Function[],
+    title::AbstractString = "Causal DAG Studio",
+    horizon::Union{Nothing, Int} = nothing,
+    temporal::Union{Nothing, Bool} = nothing,
+    data::Union{Nothing, DataFrames.DataFrame} = nothing,
+    share::Symbol = :none,
+    token::Union{Nothing, Symbol, AbstractString} = :auto,
+    persist_path::Union{Nothing, AbstractString} = nothing,
+    proxy_url::Union{Nothing, AbstractString} = nothing,
+)
+    share in (:none, :local, :serve, :funnel) ||
+        throw(ArgumentError("share must be :none, :local, :serve, or :funnel, got $(repr(share))."))
+
+    h = something(horizon, 3)
+    show_temporal = temporal === nothing ? (horizon !== nothing || _is_temporal_state(state)) : temporal
+    show_data = data !== nothing
+    initial_open = show_temporal || show_data
+
+    if share !== :none
+        if proxy_url !== nothing && share === :local
+            room = SharedWorkbenchRoom(state; data, persist_path, token = token === :auto ? nothing : token)
+            return shared_workbench(room; port, horizon = h, proxy_url, title)
+        end
+        return share_workbench(
+            state;
+            mode = share,
+            port,
+            horizon = h,
+            data,
+            token,
+            persist_path,
+            title = title == "Causal DAG Studio" ? "Shared Causal Workbench" : title,
+        )
+    end
+
+    active_panels = if !isempty(panels)
+        panels
+    else
+        Function[workbench_drawer_panel(; horizon = h, data = data, initial_open = initial_open)]
+    end
+
+    effective_title = (title == "Causal DAG Studio" && initial_open) ? "Causal Workbench" : title
+    return DAGMakie._dag_studio(Val(:bonito), state, port; panels = active_panels, title = effective_title)
+end
+
+# Multiple-dispatch extensions on DAGMakie.dag_studio (zero piracy: dispatches on
+# CausalDynamics.TemporalDAGSpec, DataFrames.DataFrame, and SharedWorkbenchRoom).
+function DAGMakie.dag_studio(
+    state::DAGState,
+    data::DataFrames.DataFrame;
+    kwargs...,
+)
+    return DAGMakie.dag_studio(state; data = data, kwargs...)
+end
+
+function DAGMakie.dag_studio(
+    spec::CausalDynamics.TemporalDAGSpec;
+    horizon::Int = 3,
+    kwargs...,
+)
+    return DAGMakie.dag_studio(from_temporal_spec(spec); horizon = horizon, kwargs...)
+end
+
+function DAGMakie.dag_studio(
+    room::SharedWorkbenchRoom;
+    port::Int = 8090,
+    horizon::Int = 3,
+    proxy_url::Union{Nothing, AbstractString} = nothing,
+    title::AbstractString = "Shared Causal Workbench",
+)
+    return shared_workbench(room; port, horizon, proxy_url, title)
+end

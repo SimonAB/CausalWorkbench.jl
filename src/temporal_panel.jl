@@ -1,0 +1,343 @@
+# SPDX-License-Identifier: MIT
+
+const WORKBENCH_ASSETS = joinpath(dirname(@__DIR__), "assets")
+
+"""
+    workbench_temporal_payload(state::DAGState, T::Int) -> NamedTuple
+
+Build a JSON-serialisable snapshot of the temporal unrolling at horizon `T`,
+including longitudinal diagnostics and runnable `CausalDynamics` Julia code.
+"""
+function workbench_temporal_payload(state::DAGState, T::Int)
+    try
+        unrolled = unroll_state(state, T)
+        code = to_temporal_julia_code(state, T)
+        return (;
+            horizon = T,
+            nodes = unrolled.nodes,
+            edges = unrolled.edges,
+            longitudinal = unrolled.longitudinal,
+            diagnostics = unrolled.diagnostics,
+            code,
+            error = nothing,
+        )
+    catch err
+        err isa ArgumentError || rethrow()
+        msg = sprint(showerror, err)
+        if occursin("acyclic", msg)
+            msg *= " Feedback edges require lag ≥ 1 — select 'Directed (lag 1)' in the toolbar before drawing the reverse edge."
+        end
+        return (;
+            horizon = T,
+            nodes = NamedTuple[],
+            edges = NamedTuple[],
+            longitudinal = nothing,
+            diagnostics = String[],
+            code = "",
+            error = msg,
+        )
+    end
+end
+
+"""
+    temporal_panel(initial_horizon::Int = 3)
+
+Return a `DAGMakie` studio side-panel constructor rendering the live
+Time-Scrubber, orthogonal temporal metadata inspector, longitudinal
+diagnostics, and `CausalDynamics` Julia code drawer.
+"""
+function temporal_panel(initial_horizon::Int = 3)
+    0 <= initial_horizon <= 20 || throw(ArgumentError("initial_horizon must lie in 0:20."))
+    script = Bonito.JSCode([Bonito.JSString(read(joinpath(WORKBENCH_ASSETS, "temporal_panel.js"), String))])
+    style = read(joinpath(WORKBENCH_ASSETS, "temporal_panel.css"), String)
+    return function (session, studio, commands, responses)
+        horizon = Observable(initial_horizon)
+        payload = Observable(Bonito.JSON.json(workbench_temporal_payload(studio.state, initial_horizon)))
+        refresh() = (payload[] = Bonito.JSON.json(workbench_temporal_payload(studio.state, horizon[])))
+        on(session, horizon) do _
+            refresh()
+        end
+        on(session, responses) do _
+            refresh()
+        end
+        host = DOM.div()
+        Bonito.onload(session, host, js"""
+            (element) => {
+                $(script)
+                mountTemporalPanel(element, $(horizon), $(payload), $(commands), $(responses));
+            }
+        """)
+        return DOM.div(DOM.style(style), host)
+    end
+end
+
+"""
+    _EnableFeedbackEdge(src, dst, lag)
+
+Internal `DAGMakie.Command` that atomically promotes a `:dag` state to
+`:digraph` and adds a directed lagged edge `src → dst` with `lag ≥ 1`,
+preserving full undo/redo history.
+"""
+struct _EnableFeedbackEdge <: DAGMakie.Command
+    src::NodeID
+    dst::NodeID
+    lag::Int
+end
+
+function DAGMakie._apply!(snapshot::DAGMakie.DAGSnapshot, cmd::_EnableFeedbackEdge)
+    sem = snapshot.semantics
+    haskey(sem.nodes, cmd.src) || throw(ArgumentError("Unknown node ID $(repr(cmd.src.value))."))
+    haskey(sem.nodes, cmd.dst) || throw(ArgumentError("Unknown node ID $(repr(cmd.dst.value))."))
+    cmd.lag >= 1 || throw(ArgumentError("Feedback edge lag must be ≥ 1, got $(cmd.lag)."))
+    edges = copy(sem.edges)
+    exists = any(e -> e.edge_type === Directed && e.src == cmd.src && e.dst == cmd.dst &&
+                      something(e.lag, 0) == cmd.lag, edges)
+    if !exists
+        push!(edges, DAGEdgeState(cmd.src, cmd.dst, Directed, cmd.lag, Dict{Symbol, Any}()))
+    elseif sem.graph_kind === :digraph
+        return DAGMakie.NO_DAG_CHANGE
+    end
+    snapshot.semantics = DAGMakie.DAGSemantics(:digraph, copy(sem.nodes), copy(sem.order), edges)
+    return DAGMakie.DAGChange(true, false, false)
+end
+
+"""
+    enable_temporal_feedback!(state::DAGState, src::NodeID, dst::NodeID; lag::Int = 1) -> StateDiff
+
+Promote `state` to `graph_kind = :digraph` (if currently `:dag`) and add the
+directed lagged feedback edge `src → dst` at `lag ≥ 1` as a single atomic,
+undoable command.
+"""
+function enable_temporal_feedback!(state::DAGState, src::NodeID, dst::NodeID; lag::Int = 1)
+    return apply_command!(state, _EnableFeedbackEdge(src, dst, lag))
+end
+
+function _can_demote_to_dag(state::DAGState)
+    sem = state.semantics
+    sem.graph_kind === :digraph || return false
+    any(e -> something(e.lag, 0) > 0, sem.edges) && return false
+    any(e -> e.src == e.dst, sem.edges) && return false
+    n = length(sem.order)
+    idx = Dict{NodeID, Int}(id => i for (i, id) in enumerate(sem.order))
+    g = SimpleDiGraph(n)
+    for e in sem.edges
+        e.edge_type === Directed || continue
+        u = get(idx, e.src, 0)
+        v = get(idx, e.dst, 0)
+        (u > 0 && v > 0) && add_edge!(g, u, v)
+    end
+    return !is_cyclic(g)
+end
+
+function _demote_to_dag_in_place!(state::DAGState)
+    _can_demote_to_dag(state) || return false
+    sem = state.semantics
+    state.semantics = DAGMakie.DAGSemantics(:dag, copy(sem.nodes), copy(sem.order), copy(sem.edges))
+    state.semantic_revision += 1
+    return true
+end
+
+"""
+    workbench_drawer_panel(; horizon = 3, data = nothing, initial_open = false, room = nothing)
+
+Return a `DAGMakie` studio side-panel constructor that wraps the Temporal
+Unrolling, Executable Simulation, and Data/LMTP panels in a live-toggleable
+drawer:
+
+- Starts collapsed (`initial_open = false`) for static DAG sessions so the
+  studio stays uncluttered until needed, and expanded (`initial_open = true`)
+  for temporal or data-bound sessions.
+- Auto-expands whenever a lagged edge (`lag ≥ 1`) is added.
+- Displays a one-click nudge to promote `:dag` → `:digraph` and add a `lag ≥ 1`
+  edge if the user draws a cycle, self-loop, or lagged edge in static `:dag`
+  mode.
+- Automatically demotes an auto-promoted `:digraph` back to `:dag` (restoring
+  static Pearlian identification and MathML) once all lagged/cyclic edges are
+  removed or when the drawer is toggled off on an acyclic unlagged graph.
+"""
+function workbench_drawer_panel(;
+    horizon::Int = 3,
+    data::Union{Nothing, DataFrames.DataFrame} = nothing,
+    initial_open::Bool = false,
+    room = nothing,
+)
+    0 <= horizon <= 20 || throw(ArgumentError("horizon must lie in 0:20."))
+    t_panel = temporal_panel(horizon)
+    s_panel = simulation_panel(horizon)
+    d_panel = data_panel(data)
+    drawer_script = Bonito.JSCode([Bonito.JSString(read(joinpath(WORKBENCH_ASSETS, "workbench_drawer.js"), String))])
+    drawer_style = read(joinpath(WORKBENCH_ASSETS, "temporal_panel.css"), String)
+
+    return function (session, studio, commands, responses)
+        ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+        auto_promoted = Ref(false)
+        syncing = Ref(false)
+
+        function _maybe_sync_demote!(; force::Bool = false, defer_notify::Bool = false)
+            syncing[] && return false
+            (force || auto_promoted[]) || return false
+            if room !== nothing
+                changed = lock(room.lock) do
+                    _demote_to_dag_in_place!(room.studio.state)
+                end
+                changed || return false
+                auto_promoted[] = false
+                push_shared() = begin
+                    syncing[] = true
+                    try
+                        _broadcast_shared_snapshot!(room, string(session.id))
+                    finally
+                        syncing[] = false
+                    end
+                end
+                defer_notify ? (@async push_shared()) : push_shared()
+                return true
+            else
+                snap = lock(studio.lock) do
+                    _demote_to_dag_in_place!(studio.state) || return nothing
+                    ext.studio_snapshot(studio)
+                end
+                snap === nothing && return false
+                auto_promoted[] = false
+                push_local() = begin
+                    syncing[] = true
+                    try
+                        responses[] = Bonito.JSON.json((; snapshot = snap))
+                    finally
+                        syncing[] = false
+                    end
+                end
+                defer_notify ? (@async push_local()) : push_local()
+                return true
+            end
+        end
+
+        # Register auto-demote BEFORE child panels so they always refresh with the final state;
+        # defer_notify=true ensures Bonito's WebSocket sync receives the demoted :dag snapshot LAST.
+        on(session, responses) do _
+            _maybe_sync_demote!(; force = false, defer_notify = true)
+        end
+
+        feedback_req = Observable("")
+        on(session, feedback_req) do raw
+            isempty(raw) && return
+            try
+                msg = Bonito.JSON.parse(raw)
+                src = NodeID(string(msg["src"]))
+                dst = NodeID(string(msg["dst"]))
+                lag = max(1, Int(get(msg, "lag", 1)))
+                if room !== nothing
+                    was_dag = lock(room.lock) do
+                        room.studio.state.semantics.graph_kind === :dag
+                    end
+                    was_dag && (auto_promoted[] = true)
+                    _apply_shared_feedback!(room, string(session.id), src, dst, lag)
+                else
+                    snap = lock(studio.lock) do
+                        studio.state.semantics.graph_kind === :dag && (auto_promoted[] = true)
+                        enable_temporal_feedback!(studio.state, src, dst; lag = lag)
+                        ext.studio_snapshot(studio)
+                    end
+                    syncing[] = true
+                    try
+                        responses[] = Bonito.JSON.json((; snapshot = snap))
+                    finally
+                        syncing[] = false
+                    end
+                end
+            catch err
+                @warn "Failed to enable temporal feedback edge" exception = (err, catch_backtrace())
+            end
+        end
+
+        drawer_toggle = Observable("")
+        on(session, drawer_toggle) do raw
+            isempty(raw) && return
+            try
+                msg = Bonito.JSON.parse(raw)
+                if get(msg, "open", true) == false
+                    _maybe_sync_demote!(; force = true)
+                end
+            catch err
+                @warn "Failed to handle drawer toggle" exception = (err, catch_backtrace())
+            end
+        end
+
+        toggle_input = if initial_open
+            DOM.input(; type = "checkbox", class = "cw-drawer-toggle", checked = true)
+        else
+            DOM.input(; type = "checkbox", class = "cw-drawer-toggle")
+        end
+
+        bar = DOM.div(
+            DOM.label(
+                toggle_input,
+                DOM.span("Temporal unrolling & simulation");
+                class = "cw-toggle-pill",
+            ),
+            DOM.span(initial_open ? "On" : "Off";
+                class = initial_open ? "cw-drawer-status cw-drawer-status-on" : "cw-drawer-status"),
+            ; class = "cw-drawer-bar",
+        )
+
+        nudge = DOM.div(
+            DOM.span(""; class = "cw-nudge-text"),
+            DOM.button("Add as lag-1 feedback & open Temporal Unrolling";
+                type = "button", class = "cw-nudge-action"),
+            DOM.button("Dismiss"; type = "button", class = "cw-nudge-dismiss"),
+            ; class = "cw-nudge", hidden = true,
+        )
+
+        body_children = (
+            t_panel(session, studio, commands, responses),
+            s_panel(session, studio, commands, responses),
+            d_panel(session, studio, commands, responses),
+        )
+        body = if initial_open
+            DOM.div(body_children...; class = "cw-drawer-body")
+        else
+            DOM.div(body_children...; class = "cw-drawer-body", hidden = true)
+        end
+
+        wrapper = DOM.div(
+            DOM.style(drawer_style),
+            bar,
+            nudge,
+            body;
+            class = initial_open ? "cw-drawer" : "cw-drawer cw-drawer-is-collapsed",
+        )
+
+        Bonito.onload(session, wrapper, js"""
+            (element) => {
+                $(drawer_script)
+                mountWorkbenchDrawer(element, $(initial_open), $(feedback_req), $(drawer_toggle), $(commands), $(responses));
+            }
+        """)
+
+        return wrapper
+    end
+end
+
+"""
+    causal_workbench(state::DAGState = DAGState(; graph_kind = :digraph);
+        port = 8091, horizon = 3, data = nothing)
+
+Launch the interactive Causal Workbench at `http://127.0.0.1:port`, mounting
+`DAGMakie`'s 60fps SVG DAG Studio beside the `CausalDynamics` temporal
+unrolling, executable simulation, and data/estimation panels. Close with
+`close(server)`.
+"""
+function causal_workbench(
+    state::DAGState = DAGState(; graph_kind = :digraph);
+    port::Int = 8091,
+    horizon::Int = 3,
+    data::Union{Nothing, DataFrames.DataFrame} = nothing,
+)
+    drawer = workbench_drawer_panel(; horizon = horizon, data = data, initial_open = true)
+    return dag_studio(
+        state;
+        port = port,
+        panels = [drawer],
+        title = "Causal Workbench",
+    )
+end

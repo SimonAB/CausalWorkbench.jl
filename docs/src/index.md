@@ -1,0 +1,44 @@
+# CausalWorkbench.jl
+
+**CausalWorkbench.jl** is the interactive causal modelling workbench for
+*Causal Dynamics of Complex Systems*. It extends `DAGMakie.jl`'s 60fps browser
+Graph Studio (`dag_studio`) via multiple dispatch with:
+
+- **Live Temporal Unrolling** (`CausalDynamics.jl` bridge): interactive
+  horizon scrubber (``t = 0 \dots T``), orthogonal temporal metadata
+  (`temporal_support`, `value_representation`, `referent_id`), longitudinal
+  feedback diagnostics, and live one-click promotion from static `:dag` to
+  `:digraph` feedback graphs.
+- **Executable Dynamics & Shared-``U`` Counterfactuals**: structural equations
+  (`NodeMechanism`), hard `do(·)` and LMTP shift interventions
+  (`ExecutableIntervention`), non-descendant invariance, and Tufte
+  small-multiple sparklines.
+- **Data Falsification & Certificate-Gated Estimation**: strict `Missing`
+  refusal, QR partial-correlation Fisher-``z`` testable-implication tests with
+  BH-FDR adjustment, and certificate-gated `CausalTargeted.jl` LMTP estimation.
+- **Zero-Server Quarto Widgets**: self-contained interactive HTML/SVG/JS
+  exports (`export_quarto_widget`, `write_quarto_widget`) for books and papers.
+- **Live Multi-Editor Sharing**: shared Bonito rooms (`SharedWorkbenchRoom`)
+  with automatic Tailscale Funnel / Serve integration and `?token=` access
+  guards.
+- **Local MCP / JSON-RPC 2.0 Agent Bus**: 16-tool command interface
+  (`WorkbenchAgentSession`, `serve_mcp_stdio`) for scriptable and
+  agent-assisted causal modelling.
+
+An early draft of *Causal Dynamics of Complex Systems* uses the packages as a
+pedagogical implementation.
+
+## Quick start
+
+```julia
+using DAGMakie, CausalWorkbench, Bonito
+
+# Start with a clean static DAG Studio (toggle "Temporal unrolling" on any time)
+srv = dag_studio()
+
+# Or launch directly on a TemporalDAGSpec, a (DAGState, DataFrame) pair,
+# or share a live multi-editor room over Tailscale Funnel:
+room = dag_studio(state; share = :funnel, persist_path = "lab_dag.json")
+# ...
+close(room)
+```
