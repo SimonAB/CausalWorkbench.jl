@@ -140,7 +140,8 @@ function from_temporal_spec(spec::CausalDynamics.TemporalDAGSpec)
         apply_command!(state, AddNode(NodeID(string(nd.name)), string(nd.name); position = (x, y), metadata = meta))
     end
     for e in spec.edges
-        apply_command!(state, AddEdge(NodeID(string(e.parent)), NodeID(string(e.child)); lag = e.lag))
+        edge_lag = e.lag == 0 ? nothing : e.lag
+        apply_command!(state, AddEdge(NodeID(string(e.parent)), NodeID(string(e.child)); lag = edge_lag))
     end
     empty!(state.history.undo)
     empty!(state.history.redo)
@@ -397,6 +398,9 @@ function _format_support_expr(support::CausalDynamics.TemporalSupport)
         return "IntervalSupport($(repr(support.start)), $(repr(support.stop)))"
     throw(ArgumentError("Unsupported TemporalSupport $(typeof(support)) in code export."))
 end
+
+DAGMakie._julia_literal(support::CausalDynamics.TemporalSupport) =
+    "CausalDynamics." * _format_support_expr(support)
 
 """
     to_temporal_julia_code(state::DAGState, T::Int) -> String

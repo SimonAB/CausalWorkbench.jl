@@ -131,6 +131,7 @@ end
 function _can_demote_to_dag(state::DAGState; allow_strip_support::Bool = false)
     _is_acyclic_unlagged(state) || return false
     state.semantics.graph_kind === :digraph && return true
+    any(e -> e.lag == 0, state.semantics.edges) && return true
     if allow_strip_support
         return any(nd -> haskey(nd.metadata, :temporal_support), values(state.semantics.nodes))
     end
@@ -146,6 +147,15 @@ function _demote_to_dag_in_place!(
     sem = state.semantics
     new_nodes = copy(sem.nodes)
     changed = sem.graph_kind !== :dag
+    new_edges = DAGEdgeState[]
+    for e in sem.edges
+        if e.lag == 0
+            push!(new_edges, DAGEdgeState(e.src, e.dst, e.edge_type, nothing, copy(e.metadata)))
+            changed = true
+        else
+            push!(new_edges, e)
+        end
+    end
     if strip_temporal_support
         for (nid, nd) in sem.nodes
             if haskey(nd.metadata, :temporal_support)
@@ -158,7 +168,7 @@ function _demote_to_dag_in_place!(
         end
     end
     changed || return false
-    state.semantics = DAGMakie.DAGSemantics(:dag, new_nodes, copy(sem.order), copy(sem.edges))
+    state.semantics = DAGMakie.DAGSemantics(:dag, new_nodes, copy(sem.order), new_edges)
     state.semantic_revision += 1
     return true
 end

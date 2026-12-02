@@ -1588,5 +1588,171 @@ import Bonito
         @test CausalWorkbench._restore_temporal_support_in_place!(med_t, stash)
         @test isempty(stash)
         @test med_t.semantics.nodes[NodeID("G")].metadata[:temporal_support] === :global
+
+        # 7. Julia and DAGitty graph code export stay valid with NodeMechanism and across demotion
+        code_t = DAGState(; graph_kind = :digraph)
+        apply_command!(code_t, AddNode(NodeID("A"), "Treatment";
+            metadata = Dict(:temporal_support => :pointwise)))
+        apply_command!(code_t, AddNode(NodeID("Y"), "Burden";
+            metadata = Dict(
+                :temporal_support => :pointwise,
+                :mechanism => NodeMechanism(intercept = 1.0, weights = Dict(:A => -0.5), noise_sd = 0.2, link = :softplus),
+            )))
+        apply_command!(code_t, AddEdge(NodeID("A"), NodeID("Y"); lag = 0))
+        apply_command!(code_t, SetQuery(DAGQuery(exposure = [NodeID("A")], outcome = [NodeID("Y")])))
+
+        # Julia export works even in :digraph mode with NodeMechanism metadata
+        jl_digraph = to_julia_code(code_t)
+        @test occursin("graph_kind=:digraph", jl_digraph)
+        @test occursin("CausalWorkbench.NodeMechanism", jl_digraph)
+
+        # Demoting to static :dag normalises lag=0 -> nothing and unlocks both Julia (:dag) and DAGitty export
+        stash_code = Dict{NodeID, Any}()
+        @test CausalWorkbench._demote_to_dag_in_place!(code_t; strip_temporal_support = true, stash = stash_code)
+        @test all(e -> e.lag === nothing, code_t.semantics.edges)
+        jl_dag = to_julia_code(code_t)
+        @test occursin("graph_kind=:dag", jl_dag)
+        dg_dag = to_dagitty(code_t)
+        @test occursin("dag {", dg_dag)
+        @test occursin("\"A\" -> \"Y\"", dg_dag)
+    end
+
+    @testset "Studio transition & export invariant matrix" begin
+        ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+
+        function _assert_snapshot_invariants(studio)
+            snap = ext.studio_snapshot(studio)
+            @test snap.julia.error === nothing
+            @test !isempty(snap.julia.text)
+            @test Meta.parseall(snap.julia.text) isa Expr
+            if studio.state.semantics.graph_kind === :dag &&
+               all(e -> something(e.lag, 0) == 0, studio.state.semantics.edges)
+                @test snap.dagitty.error === nothing
+                @test occursin("dag {", snap.dagitty.text)
+                rt = from_dagitty(snap.dagitty.text)
+                @test length(rt.semantics.order) == length(studio.state.semantics.order)
+                @test length(rt.semantics.edges) == length(studio.state.semantics.edges)
+            end
+            return snap
+        end
+
+        # 1. Full lifecycle: rich temporal feedback demo -> remove lag -> demote -> all 3 estimands -> restore
+        demo = DAGState(; graph_kind = :digraph)
+        apply_command!(demo, AddNode(NodeID("G"), "Genotype"; position = (0.0, 3.0),
+            metadata = Dict(:temporal_support => :global, :value_representation => :attribute, :referent_id => :host)))
+        apply_command!(demo, AddNode(NodeID("A"), "Treatment"; position = (0.0, 1.5),
+            metadata = Dict(:temporal_support => :pointwise, :value_representation => :event)))
+        apply_command!(demo, AddNode(NodeID("L"), "Immune"; position = (2.0, 2.5),
+            metadata = Dict(
+                :temporal_support => :pointwise,
+                :value_representation => :state,
+                :mechanism => NodeMechanism(intercept = 0.2, weights = Dict(:G => 0.4, :A => 0.5, :Y => 0.6), noise_sd = 0.3, link = :linear),
+            )))
+        apply_command!(demo, AddNode(NodeID("Y"), "Burden"; position = (4.0, 1.5),
+            metadata = Dict(
+                :temporal_support => :pointwise,
+                :value_representation => :interval_summary,
+                :mechanism => NodeMechanism(intercept = 1.5, weights = Dict(:A => -0.8, :L => -0.7), noise_sd = 0.3, link = :softplus),
+            )))
+        apply_command!(demo, AddEdge(NodeID("G"), NodeID("A"); lag = 0))
+        apply_command!(demo, AddEdge(NodeID("G"), NodeID("L"); lag = 0))
+        apply_command!(demo, AddEdge(NodeID("A"), NodeID("L"); lag = 0))
+        apply_command!(demo, AddEdge(NodeID("A"), NodeID("Y"); lag = 0))
+        apply_command!(demo, AddEdge(NodeID("L"), NodeID("Y"); lag = 0))
+        apply_command!(demo, AddEdge(NodeID("Y"), NodeID("L"); lag = 1))
+        apply_command!(demo, SetQuery(DAGQuery(exposure = [NodeID("A")], outcome = [NodeID("Y")])))
+
+        studio = ext.StudioSession(demo)
+        snap0 = _assert_snapshot_invariants(studio)
+        @test occursin("graph_kind=:digraph", snap0.julia.text)
+        @test occursin("CausalWorkbench.NodeMechanism", snap0.julia.text)
+
+        # Unrolled estimands across (:total, :direct, :indirect) x horizons 0:3
+        for est in (:total, :direct, :indirect)
+            apply_command!(studio.state, SetQuery(DAGQuery(
+                exposure = [NodeID("A")], outcome = [NodeID("Y")], estimand = est,
+            )))
+            _assert_snapshot_invariants(studio)
+            for T in 0:3
+                u = unroll_state(studio.state, T)
+                @test u.longitudinal !== nothing
+                @test u.longitudinal.estimand == string(est)
+                @test u.longitudinal.estimand_status in ("identified", "not_identifiable", "unsupported")
+                @test Meta.parseall(to_temporal_julia_code(studio.state, T)) isa Expr
+            end
+        end
+
+        # Conditioning, latent, and intervention_preview propagate cleanly to unrolling
+        apply_command!(studio.state, SetQuery(DAGQuery(
+            exposure = [NodeID("A")],
+            outcome = [NodeID("Y")],
+            conditioning = [NodeID("L")],
+            latent = [NodeID("G")],
+            intervention_preview = [NodeID("A")],
+            estimand = :total,
+        )))
+        u_cond = unroll_state(studio.state, 2)
+        @test u_cond.longitudinal !== nothing
+        @test u_cond.longitudinal.estimand == "total"
+
+        # Remove feedback edge, demote + stash supports -> static :dag + Julia + DAGitty + all 3 estimands work
+        apply_command!(studio.state, RemoveEdge(NodeID("Y"), NodeID("L"); edge_type = Directed, lag = 1))
+        stash = Dict{NodeID, Any}()
+        @test CausalWorkbench._demote_to_dag_in_place!(studio.state; strip_temporal_support = true, stash = stash)
+        @test studio.state.semantics.graph_kind === :dag
+        @test all(e -> e.lag === nothing, studio.state.semantics.edges)
+        for est in (:total, :direct, :indirect)
+            apply_command!(studio.state, SetQuery(DAGQuery(
+                exposure = [NodeID("A")], outcome = [NodeID("Y")], estimand = est,
+            )))
+            snap_s = _assert_snapshot_invariants(studio)
+            @test occursin("graph_kind=:dag", snap_s.julia.text)
+            @test snap_s.identification.status === :identified
+        end
+
+        # Restore stashed supports -> :global and :pointwise preserved & Julia export still valid
+        @test CausalWorkbench._restore_temporal_support_in_place!(studio.state, stash)
+        @test studio.state.semantics.nodes[NodeID("G")].metadata[:temporal_support] === :global
+        _assert_snapshot_invariants(studio)
+
+        # 2. All 5 TemporalSupport types survive from_temporal_spec -> to_julia_code cleanly
+        spec_all = CausalDynamics.TemporalDAGSpec(;
+            nodes = [
+                CausalDynamics.TemporalNodeSpec(:G; temporal_support = CausalDynamics.GlobalSupport(), value_representation = :attribute),
+                CausalDynamics.TemporalNodeSpec(:A; temporal_support = CausalDynamics.PointwiseSupport(), value_representation = :event),
+                CausalDynamics.TemporalNodeSpec(:M; temporal_support = CausalDynamics.FromOnsetSupport(1), value_representation = :state),
+                CausalDynamics.TemporalNodeSpec(:P; temporal_support = CausalDynamics.PointSupport(1), value_representation = :event),
+                CausalDynamics.TemporalNodeSpec(:W; temporal_support = CausalDynamics.IntervalSupport(0, 1), value_representation = :interval_summary),
+            ],
+            edges = [
+                CausalDynamics.LaggedEdge(:G, :A, 0),
+                CausalDynamics.LaggedEdge(:A, :M, 0),
+                CausalDynamics.LaggedEdge(:M, :W, 0),
+                CausalDynamics.LaggedEdge(:P, :W, 0),
+            ],
+        )
+        st_all = from_temporal_spec(spec_all)
+        @test all(e -> e.lag === nothing, st_all.semantics.edges)
+        jl_all = to_julia_code(st_all)
+        @test Meta.parseall(jl_all) isa Expr
+        @test occursin("CausalDynamics.IntervalSupport(0, 1)", jl_all)
+        @test occursin("CausalDynamics.PointSupport(1)", jl_all)
+
+        # 3. Repeated static -> feedback -> remove -> re-feedback round-trip preserves invariants
+        cyc = DAGState(; graph_kind = :dag)
+        apply_command!(cyc, AddNode(NodeID("X"), "X"))
+        apply_command!(cyc, AddNode(NodeID("Y"), "Y"))
+        apply_command!(cyc, AddEdge(NodeID("X"), NodeID("Y")))
+        apply_command!(cyc, SetQuery(DAGQuery(exposure = [NodeID("X")], outcome = [NodeID("Y")])))
+        st_cyc = ext.StudioSession(cyc)
+        for iter in 1:3
+            snap_dag = _assert_snapshot_invariants(st_cyc)
+            @test snap_dag.identification.status === :identified
+            enable_temporal_feedback!(st_cyc.state, NodeID("Y"), NodeID("X"); lag = 1)
+            snap_fb = _assert_snapshot_invariants(st_cyc)
+            @test occursin("graph_kind=:digraph", snap_fb.julia.text)
+            apply_command!(st_cyc.state, RemoveEdge(NodeID("Y"), NodeID("X"); edge_type = Directed, lag = 1))
+            @test CausalWorkbench._demote_to_dag_in_place!(st_cyc.state)
+        end
     end
 end

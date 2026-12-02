@@ -45,6 +45,12 @@ NodeMechanism(;
     link::Symbol = :linear,
 ) = NodeMechanism(intercept, weights, noise_sd, link)
 
+function DAGMakie._julia_literal(m::NodeMechanism)
+    entries = sort!(collect(m.weights); by = first)
+    pairs = ["$(repr(k)) => $(repr(v))" for (k, v) in entries]
+    return "CausalWorkbench.NodeMechanism(; intercept=$(repr(m.intercept)), weights=Dict{Symbol,Float64}($(join(pairs, ", "))), noise_sd=$(repr(m.noise_sd)), link=$(repr(m.link)))"
+end
+
 function _parse_float_field(val, name::String)
     val isa Bool && throw(ArgumentError("$name must be numeric, not Bool."))
     if val isa Real
