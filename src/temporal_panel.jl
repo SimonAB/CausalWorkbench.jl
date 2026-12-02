@@ -112,9 +112,8 @@ function enable_temporal_feedback!(state::DAGState, src::NodeID, dst::NodeID; la
     return apply_command!(state, _EnableFeedbackEdge(src, dst, lag))
 end
 
-function _can_demote_to_dag(state::DAGState)
+function _is_acyclic_unlagged(state::DAGState)
     sem = state.semantics
-    sem.graph_kind === :digraph || return false
     any(e -> something(e.lag, 0) > 0, sem.edges) && return false
     any(e -> e.src == e.dst, sem.edges) && return false
     n = length(sem.order)
@@ -129,10 +128,59 @@ function _can_demote_to_dag(state::DAGState)
     return !is_cyclic(g)
 end
 
-function _demote_to_dag_in_place!(state::DAGState)
-    _can_demote_to_dag(state) || return false
+function _can_demote_to_dag(state::DAGState; allow_strip_support::Bool = false)
+    _is_acyclic_unlagged(state) || return false
+    state.semantics.graph_kind === :digraph && return true
+    if allow_strip_support
+        return any(nd -> haskey(nd.metadata, :temporal_support), values(state.semantics.nodes))
+    end
+    return false
+end
+
+function _demote_to_dag_in_place!(
+    state::DAGState;
+    strip_temporal_support::Bool = false,
+    stash::Union{Nothing, Dict{NodeID, Any}} = nothing,
+)
+    _can_demote_to_dag(state; allow_strip_support = strip_temporal_support) || return false
     sem = state.semantics
-    state.semantics = DAGMakie.DAGSemantics(:dag, copy(sem.nodes), copy(sem.order), copy(sem.edges))
+    new_nodes = copy(sem.nodes)
+    changed = sem.graph_kind !== :dag
+    if strip_temporal_support
+        for (nid, nd) in sem.nodes
+            if haskey(nd.metadata, :temporal_support)
+                stash !== nothing && (stash[nid] = nd.metadata[:temporal_support])
+                m = copy(nd.metadata)
+                delete!(m, :temporal_support)
+                new_nodes[nid] = DAGMakie.DAGNodeSemantics(nd.id, nd.label, nd.node_type, m)
+                changed = true
+            end
+        end
+    end
+    changed || return false
+    state.semantics = DAGMakie.DAGSemantics(:dag, new_nodes, copy(sem.order), copy(sem.edges))
+    state.semantic_revision += 1
+    return true
+end
+
+function _restore_temporal_support_in_place!(state::DAGState, stash::Dict{NodeID, Any})
+    isempty(stash) && return false
+    sem = state.semantics
+    new_nodes = copy(sem.nodes)
+    changed = false
+    for (nid, sup) in stash
+        haskey(sem.nodes, nid) || continue
+        nd = sem.nodes[nid]
+        if !haskey(nd.metadata, :temporal_support)
+            m = copy(nd.metadata)
+            m[:temporal_support] = sup
+            new_nodes[nid] = DAGMakie.DAGNodeSemantics(nd.id, nd.label, nd.node_type, m)
+            changed = true
+        end
+    end
+    empty!(stash)
+    changed || return false
+    state.semantics = DAGMakie.DAGSemantics(sem.graph_kind, new_nodes, copy(sem.order), copy(sem.edges))
     state.semantic_revision += 1
     return true
 end
@@ -172,13 +220,18 @@ function workbench_drawer_panel(;
         ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
         auto_promoted = Ref(false)
         syncing = Ref(false)
+        stashed_supports = Dict{NodeID, Any}()
 
         function _maybe_sync_demote!(; force::Bool = false, defer_notify::Bool = false)
             syncing[] && return false
             (force || auto_promoted[]) || return false
             if room !== nothing
                 changed = lock(room.lock) do
-                    _demote_to_dag_in_place!(room.studio.state)
+                    _demote_to_dag_in_place!(
+                        room.studio.state;
+                        strip_temporal_support = force,
+                        stash = force ? stashed_supports : nothing,
+                    )
                 end
                 changed || return false
                 auto_promoted[] = false
@@ -194,7 +247,11 @@ function workbench_drawer_panel(;
                 return true
             else
                 snap = lock(studio.lock) do
-                    _demote_to_dag_in_place!(studio.state) || return nothing
+                    _demote_to_dag_in_place!(
+                        studio.state;
+                        strip_temporal_support = force,
+                        stash = force ? stashed_supports : nothing,
+                    ) || return nothing
                     ext.studio_snapshot(studio)
                 end
                 snap === nothing && return false
@@ -208,6 +265,36 @@ function workbench_drawer_panel(;
                     end
                 end
                 defer_notify ? (@async push_local()) : push_local()
+                return true
+            end
+        end
+
+        function _maybe_restore_supports!()
+            isempty(stashed_supports) && return false
+            if room !== nothing
+                changed = lock(room.lock) do
+                    _restore_temporal_support_in_place!(room.studio.state, stashed_supports)
+                end
+                changed || return false
+                syncing[] = true
+                try
+                    _broadcast_shared_snapshot!(room, string(session.id))
+                finally
+                    syncing[] = false
+                end
+                return true
+            else
+                snap = lock(studio.lock) do
+                    _restore_temporal_support_in_place!(studio.state, stashed_supports) || return nothing
+                    ext.studio_snapshot(studio)
+                end
+                snap === nothing && return false
+                syncing[] = true
+                try
+                    responses[] = Bonito.JSON.json((; snapshot = snap))
+                finally
+                    syncing[] = false
+                end
                 return true
             end
         end
@@ -257,6 +344,8 @@ function workbench_drawer_panel(;
                 msg = Bonito.JSON.parse(raw)
                 if get(msg, "open", true) == false
                     _maybe_sync_demote!(; force = true)
+                else
+                    _maybe_restore_supports!()
                 end
             catch err
                 @warn "Failed to handle drawer toggle" exception = (err, catch_backtrace())

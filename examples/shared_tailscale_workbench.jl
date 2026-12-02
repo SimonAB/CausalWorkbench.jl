@@ -6,15 +6,15 @@
 #
 # Optional env vars:
 #   CW_PORT      (default: 8091)
-#   CW_SHARE     (:tailscale / :tailnet / :local; default: tailscale)
-#   CW_TOKEN     (optional ?token= access guard)
+#   CW_SHARE     (:funnel / :serve / :local; default: funnel)
+#   CW_TOKEN     (optional ?token= access guard; default: auto-generated)
 #   CW_ROOM_FILE (default: <tempdir>/cdcs_shared_room.json)
 
 using DAGMakie, CausalDynamics, CausalWorkbench, Bonito
 
 port = parse(Int, get(ENV, "CW_PORT", "8091"))
-share = Symbol(get(ENV, "CW_SHARE", "tailscale"))
-token = get(ENV, "CW_TOKEN", nothing)
+share = Symbol(get(ENV, "CW_SHARE", "funnel"))
+token = haskey(ENV, "CW_TOKEN") ? ENV["CW_TOKEN"] : :auto
 persist_path = get(ENV, "CW_ROOM_FILE", joinpath(tempdir(), "cdcs_shared_room.json"))
 
 # Seed state used if `persist_path` does not yet exist.

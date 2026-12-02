@@ -409,11 +409,23 @@ function shared_workbench(
 end
 
 function _find_tailscale_bin()
-    bin = Sys.which("tailscale")
-    bin !== nothing && return bin
+    candidates = String[]
     mac_bin = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-    isfile(mac_bin) && return mac_bin
-    return nothing
+    isfile(mac_bin) && push!(candidates, mac_bin)
+    path_bin = Sys.which("tailscale")
+    if path_bin !== nothing && !(path_bin in candidates)
+        push!(candidates, path_bin)
+    end
+    isempty(candidates) && return nothing
+    for bin in candidates
+        try
+            if success(pipeline(`$bin status --json`; stdout = devnull, stderr = devnull))
+                return bin
+            end
+        catch
+        end
+    end
+    return first(candidates)
 end
 
 function _tailscale_dns_name(bin::AbstractString)

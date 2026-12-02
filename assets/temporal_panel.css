@@ -84,6 +84,18 @@
     stroke-width: 1.5;
     fill: none;
 }
+.cw-edge-causal {
+    stroke: #2a7f62;
+    stroke-width: 2.3;
+}
+.cw-edge-open {
+    stroke: #ad344c;
+    stroke-width: 2.5;
+}
+.cw-edge-blocked {
+    stroke: #977653;
+    stroke-dasharray: 4 4;
+}
 .cw-legend {
     display: flex;
     flex-wrap: wrap;

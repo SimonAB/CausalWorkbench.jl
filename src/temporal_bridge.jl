@@ -147,20 +147,95 @@ function from_temporal_spec(spec::CausalDynamics.TemporalDAGSpec)
     return state
 end
 
+function _format_unrolled_node(var::Symbol, t::Union{Nothing, Int}, label_map::AbstractDict{Symbol, String})
+    base = get(label_map, var, string(var))
+    return t === nothing ? base : string(base, "[", t, "]")
+end
+
+function _evaluate_unrolled_estimand(
+    unrolling::CausalDynamics.TemporalUnrolling,
+    x_idx::Int,
+    y_idx::Int;
+    estimand::Symbol = :total,
+    conditioning::AbstractVector{Symbol} = Symbol[],
+    latent::AbstractVector{Symbol} = Symbol[],
+    intervention_preview::AbstractVector{Symbol} = Symbol[],
+    label_map::AbstractDict{Symbol, String} = Dict{Symbol, String}(),
+)
+    u_state = DAGState(; graph_kind = :dag)
+    idx_to_label = Dict{String, String}()
+    cond_ids = NodeID[]
+    lat_ids = NodeID[]
+    prev_ids = NodeID[]
+    cond_set = Set(conditioning)
+    lat_set = Set(latent)
+    prev_set = Set(intervention_preview)
+
+    for (idx, (var, t)) in enumerate(unrolling.index_node)
+        uid = NodeID("u_$idx")
+        lbl = _format_unrolled_node(var, t, label_map)
+        idx_to_label[uid.value] = lbl
+        apply_command!(u_state, AddNode(uid, lbl))
+        if idx != x_idx && idx != y_idx
+            var in cond_set && push!(cond_ids, uid)
+            var in lat_set && push!(lat_ids, uid)
+        elseif var in lat_set
+            push!(lat_ids, uid)
+        end
+        var in prev_set && push!(prev_ids, uid)
+    end
+    for e in Graphs.edges(unrolling.graph)
+        apply_command!(u_state, AddEdge(NodeID("u_$(Graphs.src(e))"), NodeID("u_$(Graphs.dst(e))")))
+    end
+    apply_command!(u_state, SetQuery(DAGQuery(
+        exposure = [NodeID("u_$x_idx")],
+        outcome = [NodeID("u_$y_idx")],
+        conditioning = cond_ids,
+        latent = lat_ids,
+        intervention_preview = prev_ids,
+        estimand = estimand,
+    )))
+
+    qres = DAGMakie.evaluate_query(u_state)
+    parse_idx(id::NodeID) = parse(Int, SubString(id.value, 3))
+    to_pairs(edges) = [(parse_idx(s), parse_idx(d)) for (s, d, _) in edges]
+    return (;
+        estimand = string(estimand),
+        estimand_status = string(qres.status),
+        estimand_strategy = string(qres.strategy),
+        adjustment_sets = [[get(idx_to_label, id.value, id.value) for id in aset] for aset in qres.adjustment_sets],
+        mediators = [get(idx_to_label, id.value, id.value) for id in qres.mediators],
+        estimand_diagnostics = collect(String, qres.diagnostics),
+        causal_edges = to_pairs(qres.causal_edges),
+        biasing_edges = to_pairs(qres.biasing_edges),
+        blocked_edges = to_pairs(qres.blocked_edges),
+        open_edges = to_pairs(qres.open_edges),
+    )
+end
+
 """
-    diagnose_longitudinal_query(unrolling, exposure_var, t_exp, outcome_var, t_out)
+    diagnose_longitudinal_query(unrolling, exposure_var, t_exp, outcome_var, t_out;
+        estimand = :total, conditioning = Symbol[], latent = Symbol[],
+        intervention_preview = Symbol[], label_map = Dict{Symbol, String}())
 
 Evaluate longitudinal identification on a `CausalDynamics.TemporalUnrolling`
-for `exposure_var[t_exp] → outcome_var[t_out]`, explicitly detecting
-time-varying confounders affected by prior exposure (treatment–confounder
-feedback).
+for `exposure_var[t_exp] → outcome_var[t_out]` under `estimand` (`:total`,
+`:direct`, or `:indirect`), explicitly detecting time-varying confounders
+affected by prior exposure (treatment–confounder feedback) and computing
+time-indexed adjustment sets, mediators, and causal/biasing/blocked paths on
+the unrolled acyclic DAG.
 """
 function diagnose_longitudinal_query(
     unrolling::CausalDynamics.TemporalUnrolling,
     exposure_var::Symbol,
     t_exp::Int,
     outcome_var::Symbol,
-    t_out::Int,
+    t_out::Int;
+    estimand::Symbol = :total,
+    conditioning::AbstractVector{Symbol} = Symbol[],
+    latent::AbstractVector{Symbol} = Symbol[],
+    intervention_preview::AbstractVector{Symbol} = Symbol[],
+    label_map::AbstractDict{Symbol, String} = Dict{Symbol, String}(),
 )
     g = unrolling.graph
     diagnostics = String[]
@@ -168,6 +243,7 @@ function diagnose_longitudinal_query(
 
     # Detect time-varying confounders L[t] affected by earlier A[t1] (t1 < t)
     # that simultaneously confound a later A[t2] (t <= t2 <= t_out) and Y[t_out].
+    x_idx = CausalDynamics.temporal_node(unrolling, exposure_var, t_exp)
     y_idx = CausalDynamics.temporal_node(unrolling, outcome_var, t_out)
     a_indices = [
         (t, CausalDynamics.temporal_node(unrolling, exposure_var, t))
@@ -199,6 +275,11 @@ function diagnose_longitudinal_query(
     point_labels = point_adj === nothing ? String[] :
         [t === nothing ? string(v) : string(v, "[", t, "]") for (v, t) in point_adj]
 
+    eq = _evaluate_unrolled_estimand(
+        unrolling, x_idx, y_idx;
+        estimand, conditioning, latent, intervention_preview, label_map,
+    )
+
     return (;
         exposure = (exposure_var, t_exp),
         outcome = (outcome_var, t_out),
@@ -210,6 +291,16 @@ function diagnose_longitudinal_query(
             (point_adj !== nothing ? :temporal_backdoor : :not_identified) :
             :sequential_g_methods,
         diagnostics,
+        estimand = eq.estimand,
+        estimand_status = eq.estimand_status,
+        estimand_strategy = eq.estimand_strategy,
+        adjustment_sets = eq.adjustment_sets,
+        mediators = eq.mediators,
+        estimand_diagnostics = eq.estimand_diagnostics,
+        causal_edges = eq.causal_edges,
+        biasing_edges = eq.biasing_edges,
+        blocked_edges = eq.blocked_edges,
+        open_edges = eq.open_edges,
     )
 end
 
@@ -276,7 +367,20 @@ function unroll_state(state::DAGState, T::Int)
         t_exp = exp_spec.onset_time
         t_out = T
         if t_exp <= T && out_spec.onset_time <= t_out
-            longitudinal = diagnose_longitudinal_query(unrolling, exp_var, t_exp, out_var, t_out)
+            cond_syms = [Symbol(id.value) for id in state.query.conditioning]
+            lat_syms = Symbol[Symbol(id.value) for id in state.query.latent]
+            for (nid, nd) in state.semantics.nodes
+                nd.node_type === Latent && push!(lat_syms, Symbol(nid.value))
+            end
+            prev_syms = [Symbol(id.value) for id in state.query.intervention_preview]
+            longitudinal = diagnose_longitudinal_query(
+                unrolling, exp_var, t_exp, out_var, t_out;
+                estimand = state.query.estimand,
+                conditioning = cond_syms,
+                latent = unique(lat_syms),
+                intervention_preview = prev_syms,
+                label_map = label_map,
+            )
             append!(diagnostics, longitudinal.diagnostics)
         end
     end

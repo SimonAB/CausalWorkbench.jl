@@ -1543,5 +1543,50 @@ import Bonito
             @test room.studio.state.semantics.graph_kind === :dag
             @test Bonito.JSON.parse(obs_b[])["snapshot"]["identification"]["status"] == "identified"
         end
+
+        # 5. Unrolled temporal DAG evaluates Total, Controlled Direct, and Natural Indirect effects
+        med_t = DAGState(; graph_kind = :digraph)
+        apply_command!(med_t, AddNode(NodeID("G"), "Genotype";
+            metadata = Dict(:temporal_support => :global, :value_representation => :attribute)))
+        apply_command!(med_t, AddNode(NodeID("A"), "Treatment";
+            metadata = Dict(:temporal_support => :pointwise, :value_representation => :event)))
+        apply_command!(med_t, AddNode(NodeID("L"), "Immune";
+            metadata = Dict(:temporal_support => :pointwise, :value_representation => :state)))
+        apply_command!(med_t, AddNode(NodeID("Y"), "Burden";
+            metadata = Dict(:temporal_support => :pointwise, :value_representation => :state)))
+        apply_command!(med_t, AddEdge(NodeID("G"), NodeID("A"); lag = 0))
+        apply_command!(med_t, AddEdge(NodeID("G"), NodeID("L"); lag = 0))
+        apply_command!(med_t, AddEdge(NodeID("A"), NodeID("L"); lag = 0))
+        apply_command!(med_t, AddEdge(NodeID("A"), NodeID("Y"); lag = 0))
+        apply_command!(med_t, AddEdge(NodeID("L"), NodeID("Y"); lag = 0))
+
+        for est in (:total, :direct, :indirect)
+            apply_command!(med_t, SetQuery(DAGQuery(
+                exposure = [NodeID("A")], outcome = [NodeID("Y")], estimand = est,
+            )))
+            u = unroll_state(med_t, 0)
+            @test u.longitudinal !== nothing
+            @test u.longitudinal.estimand == string(est)
+            @test u.longitudinal.estimand_status == "identified"
+            @test !isempty(u.longitudinal.causal_edges)
+            if est in (:direct, :indirect)
+                @test any(m -> occursin("Immune", m), u.longitudinal.mediators)
+            end
+        end
+
+        # 6. Stash & restore :temporal_support when toggling temporal unrolling OFF / ON
+        stash = Dict{NodeID, Any}()
+        apply_command!(med_t, SetQuery(DAGQuery(
+            exposure = [NodeID("A")], outcome = [NodeID("Y")], estimand = :direct,
+        )))
+        @test DAGMakie.evaluate_query(med_t).status === :unsupported
+        @test CausalWorkbench._demote_to_dag_in_place!(med_t; strip_temporal_support = true, stash = stash)
+        @test med_t.semantics.graph_kind === :dag
+        @test !haskey(med_t.semantics.nodes[NodeID("G")].metadata, :temporal_support)
+        @test DAGMakie.evaluate_query(med_t).status === :identified
+        @test stash[NodeID("G")] === :global
+        @test CausalWorkbench._restore_temporal_support_in_place!(med_t, stash)
+        @test isempty(stash)
+        @test med_t.semantics.nodes[NodeID("G")].metadata[:temporal_support] === :global
     end
 end

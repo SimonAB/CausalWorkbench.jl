@@ -45,9 +45,16 @@ function mountTemporalPanel(host, horizonObs, payloadObs, studioCommands, studio
     const canvas = svg("svg", { viewBox: "0 0 640 310", class: "cw-svg", role: "img", "aria-label": "Unrolled temporal DAG" });
     const defs = svg("defs");
     const arrowId = "cw-arrow-" + crypto.randomUUID();
-    const marker = svg("marker", { id: arrowId, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto" });
-    marker.append(svg("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "#485464" }));
-    defs.append(marker);
+    for (const [colour, suffix] of [
+        ["#485464", "regular"],
+        ["#2a7f62", "causal"],
+        ["#ad344c", "open"],
+        ["#977653", "blocked"],
+    ]) {
+        const marker = svg("marker", { id: arrowId + "-" + suffix, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto" });
+        marker.append(svg("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: colour }));
+        defs.append(marker);
+    }
     const guideGroup = svg("g");
     const edgeGroup = svg("g");
     const nodeGroup = svg("g");
@@ -299,6 +306,20 @@ function mountTemporalPanel(host, horizonObs, payloadObs, studioCommands, studio
             return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
         };
 
+        const edgeClassMap = new Map();
+        const longitPaths = payload.longitudinal;
+        if (longitPaths) {
+            for (const [kind, cls] of [
+                ["blocked_edges", "blocked"],
+                ["biasing_edges", "open"],
+                ["causal_edges", "causal"],
+            ]) {
+                for (const [s, d] of longitPaths[kind] || []) {
+                    edgeClassMap.set(s + "->" + d, cls);
+                }
+            }
+        }
+
         for (const e of edges) {
             const a = pos.get(e.src), b = pos.get(e.dst);
             if (!a || !b) continue;
@@ -346,10 +367,12 @@ function mountTemporalPanel(host, horizonObs, payloadObs, studioCommands, studio
                 const x2 = b.x - ux * (r + 3), y2 = b.y - uy * (r + 3);
                 d = `M ${x1} ${y1} L ${x2} ${y2}`;
             }
+            const roleStyle = edgeClassMap.get(e.src + "->" + e.dst) || "regular";
+            const edgeCls = roleStyle === "regular" ? "cw-edge" : "cw-edge cw-edge-" + roleStyle;
             edgeGroup.append(svg("path", {
                 d,
-                class: "cw-edge",
-                "marker-end": `url(#${arrowId})`,
+                class: edgeCls,
+                "marker-end": `url(#${arrowId}-${roleStyle})`,
             }));
         }
 
@@ -391,21 +414,56 @@ function mountTemporalPanel(host, horizonObs, payloadObs, studioCommands, studio
         const longit = payload.longitudinal;
         const list = html("ul");
         if (longit) {
+            const estKind = longit.estimand || "total";
+            const estLabel = estKind === "direct" ? "Controlled direct effect"
+                : estKind === "indirect" ? "Natural indirect effect"
+                : "Total effect";
+            const expText = longit.exposure[0] + subDigits(longit.exposure[1]);
+            const outText = longit.outcome[0] + subDigits(longit.outcome[1]);
+            const isWarn = longit.has_treatment_confounder_feedback || longit.estimand_status === "not_identifiable";
+            diagBox.className = isWarn ? "cw-diag cw-diag-warn" : "cw-diag";
+
             if (longit.has_treatment_confounder_feedback) {
-                diagBox.className = "cw-diag cw-diag-warn";
-                diagBox.append(html("div", "Sequential g-methods required (treatment–confounder feedback)", "cw-diag-badge"));
+                diagBox.append(html("div", estLabel + " · Sequential g-methods required (treatment–confounder feedback)", "cw-diag-badge"));
+            } else if (longit.estimand_status === "identified") {
+                diagBox.append(html("div", estLabel + " (" + expText + " → " + outText + ") · Identified", "cw-diag-badge"));
+            } else if (longit.estimand_status === "not_identifiable") {
+                diagBox.append(html("div", estLabel + " (" + expText + " → " + outText + ") · Not identifiable", "cw-diag-badge"));
             } else {
-                diagBox.className = "cw-diag";
-                diagBox.append(html("div", "Longitudinal backdoor check", "cw-diag-badge"));
+                diagBox.append(html("div", estLabel + " (" + expText + " → " + outText + ")", "cw-diag-badge"));
             }
-            if (longit.point_identifiable) {
+
+            // Estimand-specific adjustment set / mediator summary on the unrolled DAG
+            const adjSets = longit.adjustment_sets || [];
+            const meds = longit.mediators || [];
+            if (longit.estimand_status === "identified") {
+                const adjText = adjSets.length && adjSets[0].length ? "{" + adjSets[0].join(", ") + "}" : "∅";
+                if (estKind === "direct") {
+                    list.append(html("li",
+                        "Controlled direct effect " + expText + " → " + outText +
+                        " (strategy: " + (longit.estimand_strategy || "direct") + "): adjustment set " + adjText +
+                        (meds.length ? "; mediators held constant: {" + meds.join(", ") + "}." : ".")
+                    ));
+                } else if (estKind === "indirect") {
+                    list.append(html("li",
+                        "Natural indirect effect " + expText + " → " + outText +
+                        (meds.length ? " through {" + meds.join(", ") + "}" : "") +
+                        (adjSets.length && adjSets[0].length ? " adjusting for " + adjText : " (no baseline adjustment needed)") + "."
+                    ));
+                } else {
+                    list.append(html("li",
+                        "Single-timepoint total effect " + expText + " → " + outText +
+                        ": minimal adjustment set " + adjText + "."
+                    ));
+                }
+            } else if (longit.point_identifiable && estKind === "total") {
                 const adjText = longit.point_adjustment.length ? "{" + longit.point_adjustment.join(", ") + "}" : "∅";
                 list.append(html("li",
-                    "Single-timepoint effect " + longit.exposure[0] + subDigits(longit.exposure[1]) +
-                    " → " + longit.outcome[0] + subDigits(longit.outcome[1]) +
+                    "Single-timepoint total effect " + expText + " → " + outText +
                     ": backdoor adjustment set " + adjText + "."
                 ));
             }
+            for (const d of longit.estimand_diagnostics || []) list.append(html("li", d));
             for (const d of payload.diagnostics || []) list.append(html("li", d));
         } else {
             diagBox.className = "cw-diag";
