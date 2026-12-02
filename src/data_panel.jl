@@ -85,16 +85,23 @@ function data_panel(initial_data::Union{Nothing, DataFrames.DataFrame} = nothing
     script = Bonito.JSCode([Bonito.JSString(read(joinpath(WORKBENCH_ASSETS, "data_panel.js"), String))])
     return function (session, studio, commands, responses)
         data_ref = Ref{Union{Nothing, DataFrames.DataFrame}}(initial_data)
+        last_csv = Ref("")
+        last_sem_rev = Ref(studio.state.semantic_revision)
         req_obs = Observable(Bonito.JSON.json(Dict("shift_delta" => 0.5, "alpha" => 0.05)))
         payload_obs = Observable(Bonito.JSON.json(workbench_data_payload(studio.state, data_ref[])))
 
         refresh() = begin
+            last_sem_rev[] = studio.state.semantic_revision
             try
                 cfg = Bonito.JSON.parse(req_obs[])
                 δ = _parse_float_field(get(cfg, "shift_delta", 0.5), "shift_delta")
                 α = _parse_float_field(get(cfg, "alpha", 0.05), "alpha")
                 if haskey(cfg, "csv") && cfg["csv"] isa AbstractString && !isempty(strip(cfg["csv"]))
-                    data_ref[] = _parse_csv_text(cfg["csv"])
+                    raw_csv = String(cfg["csv"])
+                    if raw_csv != last_csv[]
+                        data_ref[] = _parse_csv_text(raw_csv)
+                        last_csv[] = raw_csv
+                    end
                 end
                 payload_obs[] = Bonito.JSON.json(workbench_data_payload(studio.state, data_ref[]; shift_delta = δ, alpha = α))
             catch err
@@ -110,6 +117,7 @@ function data_panel(initial_data::Union{Nothing, DataFrames.DataFrame} = nothing
             refresh()
         end
         on(session, responses) do _
+            studio.state.semantic_revision == last_sem_rev[] && return
             refresh()
         end
         host = DOM.div()

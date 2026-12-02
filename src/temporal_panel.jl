@@ -52,12 +52,17 @@ function temporal_panel(initial_horizon::Int = 3)
     style = read(joinpath(WORKBENCH_ASSETS, "temporal_panel.css"), String)
     return function (session, studio, commands, responses)
         horizon = Observable(initial_horizon)
+        last_sem_rev = Ref(studio.state.semantic_revision)
         payload = Observable(Bonito.JSON.json(workbench_temporal_payload(studio.state, initial_horizon)))
-        refresh() = (payload[] = Bonito.JSON.json(workbench_temporal_payload(studio.state, horizon[])))
+        refresh() = begin
+            last_sem_rev[] = studio.state.semantic_revision
+            payload[] = Bonito.JSON.json(workbench_temporal_payload(studio.state, horizon[]))
+        end
         on(session, horizon) do _
             refresh()
         end
         on(session, responses) do _
+            studio.state.semantic_revision == last_sem_rev[] && return
             refresh()
         end
         host = DOM.div()

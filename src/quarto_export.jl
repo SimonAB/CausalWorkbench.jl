@@ -179,7 +179,11 @@ function export_quarto_widget(
       card.style.cssText = "border:1px solid #d5dde5;border-radius:6px;padding:6px 8px;background:#f8fafc;";
       const head = document.createElement("div");
       head.style.cssText = "display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;";
-      head.innerHTML = "<strong>" + s.label + "</strong><span>" + (s.invariant ? "Invariant" : "Δmax " + Number(s.max_abs_diff).toFixed(2)) + "</span>";
+      const nameEl = document.createElement("strong");
+      nameEl.textContent = String(s.label);
+      const badgeEl = document.createElement("span");
+      badgeEl.textContent = s.invariant ? "Invariant" : ("Δmax " + Number(s.max_abs_diff).toFixed(2));
+      head.append(nameEl, badgeEl);
       const sp = svgEl("svg", {viewBox: "0 0 200 60", style: "width:100%;height:60px;display:block;"});
       const vals = [...s.obs_mean, ...s.cf_mean, ...s.unit_cf];
       let lo = Math.min(...vals), hi = Math.max(...vals);

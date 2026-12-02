@@ -184,25 +184,32 @@ function simulate_workbench(
         var, t = unrolling.index_node[v]
         m = mechs[var]
         parents = Graphs.inneighbors(g, v)
+        parent_weights = Tuple{Int, Float64}[
+            (p, get(m.weights, unrolling.index_node[p][1], 0.5)) for p in parents
+        ]
         is_target = _matches_intervention(intervention, var, t)
+        do_target = is_target && intervention.kind === :do
+        shift_target = is_target && intervention.kind === :shift
+        b0 = m.intercept
+        sd = m.noise_sd
+        lnk = m.link
+        iv_val = intervention.value
 
         @inbounds for i in 1:n_draws
-            η_obs = m.intercept
-            η_cf = m.intercept
-            for p in parents
-                p_var = unrolling.index_node[p][1]
-                w = get(m.weights, p_var, 0.5)
+            η_obs = b0
+            η_cf = b0
+            for (p, w) in parent_weights
                 η_obs += w * obs[i, p]
                 η_cf += w * cf[i, p]
             end
-            u_iv = m.noise_sd * U[i, v]
-            obs[i, v] = _apply_link(m.link, η_obs + u_iv)
-            if is_target && intervention.kind === :do
-                cf[i, v] = intervention.value
-            elseif is_target && intervention.kind === :shift
-                cf[i, v] = _apply_link(m.link, η_cf + u_iv) + intervention.value
+            u_iv = sd * U[i, v]
+            obs[i, v] = _apply_link(lnk, η_obs + u_iv)
+            if do_target
+                cf[i, v] = iv_val
+            elseif shift_target
+                cf[i, v] = _apply_link(lnk, η_cf + u_iv) + iv_val
             else
-                cf[i, v] = _apply_link(m.link, η_cf + u_iv)
+                cf[i, v] = _apply_link(lnk, η_cf + u_iv)
             end
         end
     end

@@ -104,10 +104,12 @@ function simulation_panel(initial_horizon::Int = 3)
             "value" => 1.0,
             "unit_idx" => 1,
         )))
+        last_sem_rev = Ref(studio.state.semantic_revision)
         sim_payload = Observable(Bonito.JSON.json(
             workbench_simulation_payload(studio.state, initial_horizon, Bonito.JSON.parse(sim_config[]))
         ))
         refresh() = begin
+            last_sem_rev[] = studio.state.semantic_revision
             cfg = Bonito.JSON.parse(sim_config[])
             h_raw = get(cfg, "horizon", initial_horizon)
             T = h_raw isa Integer && !(h_raw isa Bool) ? Int(h_raw) : initial_horizon
@@ -117,6 +119,7 @@ function simulation_panel(initial_horizon::Int = 3)
             refresh()
         end
         on(session, responses) do _
+            studio.state.semantic_revision == last_sem_rev[] && return
             refresh()
         end
         host = DOM.div()

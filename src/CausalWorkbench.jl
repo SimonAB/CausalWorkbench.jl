@@ -51,4 +51,22 @@ export dispatch_shared_command!, shared_workbench, share_workbench
 export temporal_panel, simulation_panel, data_panel, workbench_drawer_panel
 export enable_temporal_feedback!, causal_workbench, dag_studio
 
+using PrecompileTools: @setup_workload, @compile_workload
+
+@setup_workload begin
+    @compile_workload begin
+        _s = DAGState(; graph_kind = :digraph)
+        apply_command!(_s, AddNode(NodeID("A"), "Treatment"; position = (0.0, 1.5),
+            metadata = Dict(:temporal_support => :pointwise, :value_representation => :event)))
+        apply_command!(_s, AddNode(NodeID("Y"), "Burden"; position = (2.0, 1.5),
+            metadata = Dict(:temporal_support => :pointwise, :value_representation => :state)))
+        apply_command!(_s, AddEdge(NodeID("A"), NodeID("Y"); lag = 0))
+        apply_command!(_s, AddEdge(NodeID("Y"), NodeID("A"); lag = 1))
+        apply_command!(_s, SetQuery(DAGQuery(exposure = [NodeID("A")], outcome = [NodeID("Y")])))
+        unroll_state(_s, 2)
+        simulate_workbench(_s, 2; n_draws = 16, seed = 1)
+        workbench_temporal_payload(_s, 2)
+    end
+end
+
 end # module
