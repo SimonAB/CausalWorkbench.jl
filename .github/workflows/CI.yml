@@ -4,12 +4,22 @@ on:
     branches:
       - main
     tags: ['*']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'CITATION.cff'
+      - 'LICENSE'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'CITATION.cff'
+      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   test:
@@ -22,12 +32,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version:
-          - '1.12'
-          - '1.13'
-        os:
-          - ubuntu-latest
-          - macos-latest
+        include:
+          - version: '1.13'
+            os: ubuntu-latest
+            coverage: true
+          - version: '1.12'
+            os: ubuntu-latest
+            coverage: false
+          - version: '1.13'
+            os: macos-latest
+            coverage: false
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -35,6 +49,8 @@ jobs:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
       - name: Run CausalWorkbench tests
+        env:
+          CI_COVERAGE: ${{ matrix.coverage }}
         run: |
           julia --startup-file=no --threads=auto -e '
             using Pkg
@@ -50,10 +66,12 @@ jobs:
                 PackageSpec(path=pkg_path),
               ])
             end
-            Pkg.test("CausalWorkbench"; coverage=true)
+            Pkg.test("CausalWorkbench"; coverage=(ENV["CI_COVERAGE"] == "true"))
           '
-      - uses: julia-actions/julia-processcoverage@v1
-      - uses: codecov/codecov-action@v7
+      - if: matrix.coverage
+        uses: julia-actions/julia-processcoverage@v1
+      - if: matrix.coverage
+        uses: codecov/codecov-action@v7
         with:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
