@@ -17,6 +17,7 @@ makedocs(
         "Home" => "index.md",
         "Tutorial" => "tutorial-temporal.md",
         "User Guide" => "guide.md",
+        "Case Studies" => "showcases.md",
         "API Reference" => "api.md",
         "References" => "references.md",
     ],
