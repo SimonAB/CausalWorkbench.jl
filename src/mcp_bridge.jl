@@ -33,7 +33,7 @@ function mcp_tool_schemas()
            inputSchema = Dict("type" => "object", "required" => ["id"])),
         (; name = "move_node", description = "Update node canvas position without advancing semantic_revision.",
            inputSchema = Dict("type" => "object", "required" => ["id", "position"])),
-        (; name = "rename_node", description = "Rename a node's display label.",
+        (; name = "rename_node", description = "Rename a node's display label and update its NodeID across edges, layout, and query roles.",
            inputSchema = Dict("type" => "object", "required" => ["id", "label"])),
         (; name = "set_node_metadata", description = "Set orthogonal temporal/mechanism metadata on a node.",
            inputSchema = Dict("type" => "object", "required" => ["id", "metadata"])),
