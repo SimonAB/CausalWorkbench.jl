@@ -8,6 +8,11 @@ CausalWorkbench
 
 ## Temporal unrolling bridge
 
+Studio graph nodes become `TemporalNodeSpec`s through `to_temporal_spec`. The
+node metadata controls temporal support and representation, and directed edge
+lags determine how occasions connect. For the core types and indexing rules,
+see [Unrolling and querying in CausalDynamics](https://simonab.github.io/CausalDynamics.jl/dev/api/time_graphs/#Unrolling-and-querying).
+
 ```@docs
 to_temporal_spec
 from_temporal_spec
@@ -19,6 +24,15 @@ enable_temporal_feedback!
 ```
 
 ## Executable dynamics & counterfactual simulation
+
+`simulate_workbench` takes a Studio `DAGState` and a horizon `T`. It returns
+per-variable baseline and intervention summaries over their supported times.
+With exactly one outcome selected, `ate_at_T` is the mean paired intervention
+minus observational contrast at `T`, or at the single outcome node when that
+node has no time index. The field is `nothing` when no such outcome node is
+available. The seed governs the shared draws and `unit_idx` selects the
+displayed unit. The [temporal tutorial](tutorial-temporal.md) checks this
+contract with deterministic mechanisms.
 
 ```@docs
 NodeMechanism
@@ -55,11 +69,24 @@ shared_workbench
 share_workbench
 ```
 
-## Zero-server Quarto export & MCP agent bus
+## [Offline widget export](@id offline-widget-export)
+
+The exporter accepts a nonempty grid of horizons in `0:20` and a nonempty grid
+of finite intervention values. `:do` sets the selected exposure from baseline,
+while `:shift` adds to its natural assignment under the policy. The simulation
+horizon is the largest horizon in the grid. The returned string contains HTML,
+the computed results and the browser code. [`write_quarto_widget`](@ref) writes
+that string to a path. See [Export an offline widget](guide.md#Export-an-offline-widget)
+and the live example in the [temporal tutorial](tutorial-temporal.md).
 
 ```@docs
 export_quarto_widget
 write_quarto_widget
+```
+
+## MCP agent bus
+
+```@docs
 WorkbenchAgentSession
 mcp_tool_schemas
 handle_jsonrpc

@@ -1,7 +1,7 @@
 # CausalWorkbench.jl
 
 **CausalWorkbench.jl** is the interactive causal modelling workbench for
-*Causal Dynamics of Complex Systems*. It extends `DAGMakie.jl`'s 60fps browser
+*Causal Dynamics of Complex Systems*. It extends `DAGMakie.jl`'s browser
 Graph Studio (`dag_studio`) via multiple dispatch with:
 
 - **Live Temporal Unrolling** (`CausalDynamics.jl` bridge): interactive
@@ -28,17 +28,16 @@ Graph Studio (`dag_studio`) via multiple dispatch with:
 An early draft of *Causal Dynamics of Complex Systems* uses the packages as a
 pedagogical implementation.
 
+Start with [Follow an intervention through time](tutorial-temporal.md) to build
+a lagged graph, check a trajectory against its equations and explore it in a
+browser. The [user guide](guide.md) covers live Studio sessions and static
+exports. The [API reference](api.md) specifies the model and widget interfaces.
+
 ## Quick start
 
 ```julia
 using DAGMakie, CausalWorkbench, Bonito
 
-# Start with a clean static DAG Studio (toggle "Temporal unrolling" on any time)
+# Start with a clean static DAG Studio and open the Temporal panel.
 srv = dag_studio()
-
-# Or launch directly on a TemporalDAGSpec, a (DAGState, DataFrame) pair,
-# or share a live multi-editor room over Tailscale Funnel:
-room = dag_studio(state; share = :funnel, persist_path = "lab_dag.json")
-# ...
-close(room)
 ```

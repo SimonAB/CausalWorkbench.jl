@@ -1,6 +1,13 @@
 # User Guide
 
-## 1. One entry point: `dag_studio(...)`
+## Choose a live session or a static export
+
+Use [the temporal tutorial](tutorial-temporal.md) to see both a Julia model and
+its browser widget. Open a Studio session to edit a graph, change mechanisms or
+run new simulations. Export a static widget for a reader who needs to explore a
+defined range of horizons and interventions in a browser.
+
+## Open a Studio session
 
 Loading `CausalWorkbench` alongside `DAGMakie` and `Bonito` registers an
 enhancer hook so `dag_studio(...)` dispatches cleanly on what you pass:
@@ -13,7 +20,7 @@ enhancer hook so `dag_studio(...)` dispatches cleanly on what you pass:
 | `dag_studio(state, df::DataFrame)` | Opens with data falsification and certificate-gated `CausalTargeted.jl` LMTP estimation bound to `df`. |
 | `dag_studio(state; share = :funnel)` | Starts a live multi-editor room behind Tailscale Funnel with an auto-generated `?token=` URL. |
 
-## 2. Live temporal toggle & feedback promotion
+### Edit temporal structure and feedback
 
 When starting from a plain static `:dag`:
 
@@ -27,7 +34,7 @@ When starting from a plain static `:dag`:
    auto-promoted `:digraph` back to `:dag`, immediately restoring static
    Pearlian identification, MathML, and causal-path highlighting.
 
-## 3. Sharing a live room over Tailscale
+### Share a live room over Tailscale
 
 ```julia
 using DAGMakie, CausalWorkbench, Bonito
@@ -44,7 +51,7 @@ println(room.url)
 close(room)
 ```
 
-## 4. Exporting zero-server Quarto widgets
+## Export an offline widget
 
 ```julia
 using CausalWorkbench
@@ -58,5 +65,24 @@ write_quarto_widget(
 )
 ```
 
-Embed the generated HTML directly in Quarto chapters with no running Julia
-server required.
+Embed the generated HTML in a Quarto chapter or another static HTML page. The
+export computes one graph per requested horizon and one simulation per requested
+intervention value. The graph slider chooses a precomputed unrolling. Every
+trajectory spans the largest horizon in the export. To change the equations,
+intervention onset or simulation grid, update the Julia model and export again.
+See the [export contract](api.md#offline-widget-export).
+
+## Interpret a simulated intervention
+
+In the [temporal tutorial](tutorial-temporal.md), a hard intervention replaces
+the treatment assignment from its onset onward. A shift instead adds a value to
+the assignment evaluated along the policy history. Both trajectories use the
+same exogenous draws. The contrast therefore describes the implications of the
+specified structural model. See [Pearl (1995)](https://doi.org/10.1093/biomet/82.4.669).
+
+To estimate a policy contrast from observations, specify the observed-data
+estimand and its identification assumptions before choosing an estimator. For
+treatment followed over time, treatment can change later confounders, and those
+confounders can affect subsequent treatment. See [Robins (1986)](https://doi.org/10.1016/0270-0255(86)90088-6)
+and the [CausalTargeted policy tutorial](https://simonab.github.io/CausalTargeted.jl/dev/tutorial-policy/)
+for an introductory estimation workflow.
