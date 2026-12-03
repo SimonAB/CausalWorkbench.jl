@@ -31,9 +31,10 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
             || (layout.firstElementChild && layout.firstElementChild !== root ? layout.firstElementChild : null);
         if (!studioHost) return;
         const codeDetails = typeof studioHost.querySelector === "function"
-            ? studioHost.querySelector("details")
+            ? (studioHost.querySelector(":scope > details.dag-studio-code-drawer")
+                || studioHost.querySelector(":scope > details"))
             : null;
-        if (codeDetails && typeof studioHost.insertBefore === "function") {
+        if (codeDetails && codeDetails.parentNode === studioHost && typeof studioHost.insertBefore === "function") {
             if (bar) studioHost.insertBefore(bar, codeDetails);
             if (nudge) studioHost.insertBefore(nudge, codeDetails);
         } else if (typeof studioHost.append === "function") {
