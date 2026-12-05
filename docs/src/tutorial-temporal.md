@@ -18,29 +18,34 @@ the resulting burden history. [Pearl (1995)](https://doi.org/10.1093/biomet/82.4
 
 ### Represent the lag
 
-Use `lag = 0` for the effect within an occasion and `lag = 1` for carry-over.
-Each variable has pointwise temporal support, so unrolling through `T = 3`
-creates four nodes per variable. The rolled graph allows a lagged self-edge.
-After unrolling, that edge always points forward in time.
+Prefer time-indexed DAGMakie `@dag` endpoints: `A(t) → Y(t)` is same-step
+(`lag = 0`) and `Y(t) → Y(t+1)` is carry-over (`lag = 1`). Positive lags upgrade
+`graph_kind` to `:digraph`. Each variable still needs an explicit pointwise
+`temporal_support` declaration; unrolling through `T = 3` then creates four
+nodes per variable. After unrolling, lagged edges always point forward in time.
+Low-level `AddEdge(...; lag = …)` remains available.
 
 ```@example temporal-tutorial
 using CausalWorkbench, DAGMakie
 
-state = DAGState(; graph_kind = :digraph)
+state = @dag begin
+    A(t) → Y(t)
+    Y(t) → Y(t+1)
+    exposure = A
+    outcome = Y
+end
 A, Y = NodeID("A"), NodeID("Y")
-apply_command!(state, AddNode(A, "Treatment"; metadata = Dict(
+apply_command!(state, SetNodeMetadata(A, Dict(
     :temporal_support => :pointwise,
     :mechanism => NodeMechanism(; noise_sd = 0.0),
 )))
-apply_command!(state, AddNode(Y, "Burden"; metadata = Dict(
+apply_command!(state, SetNodeMetadata(Y, Dict(
     :temporal_support => :pointwise,
     :mechanism => NodeMechanism(;
         intercept = 2.0, weights = Dict(:A => -0.25, :Y => 0.5), noise_sd = 0.0,
     ),
 )))
-apply_command!(state, AddEdge(A, Y; lag = 0))
-apply_command!(state, AddEdge(Y, Y; lag = 1))
-apply_command!(state, SetQuery(DAGQuery(; exposure = [A], outcome = [Y])))
+empty!(state.history.undo)
 nothing # hide
 ```
 

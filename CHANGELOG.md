@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Quick-start and temporal tutorial prefer time-indexed DAGMakie `@dag`
+  (`A(t) → Y(t)`, `Y(t) → Y(t+1)`) for edge lags; node support / mechanisms
+  remain explicit `SetNodeMetadata` declarations.
+
 ## 0.1.0 - 2026-12-02
 
 ### Added
