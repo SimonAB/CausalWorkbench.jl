@@ -22,26 +22,21 @@ jobs:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1'
+          version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Install dependencies
         run: |
+          # Sibling tips come from docs/Project.toml [sources]. Do not Pkg.add
+          # DAGMakie here: General still lags (0.3.0) behind timed @dag (0.4.1).
           julia --project=docs -e '
             using Pkg
-            try
-              Pkg.develop(PackageSpec(path=pwd()))
-              Pkg.instantiate()
-            catch
-              @info "Falling back to SimonAB/CausalDynamics.jl main for DAGMakie 0.2 compat"
-              Pkg.develop([
-                PackageSpec(url="https://github.com/SimonAB/CausalDynamics.jl.git"),
-                PackageSpec(url="https://github.com/SimonAB/CausalTargeted.jl.git"),
-                PackageSpec(path=pwd()),
-              ])
-              Pkg.instantiate()
-            end'
+            Pkg.develop(PackageSpec(path=pwd()))
+            Pkg.update(["CausalDynamics", "DAGMakie", "CausalTargeted"])
+            Pkg.resolve()
+            Pkg.instantiate()'
       - name: Build and deploy documentation
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
+          CI: "true"
         run: julia --project=docs docs/make.jl

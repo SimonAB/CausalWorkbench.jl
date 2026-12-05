@@ -27,7 +27,12 @@ Low-level `AddEdge(...; lag = …)` remains available.
 
 ```@example temporal-tutorial
 using CausalWorkbench, DAGMakie
+nothing # hide
+```
 
+```@example temporal-tutorial
+# `@dag` must not share an `@example` block with `using` (macro expansion
+# happens before imports in Documenter). Timed endpoints need DAGMakie ≥ 0.4.1.
 state = @dag begin
     A(t) → Y(t)
     Y(t) → Y(t+1)

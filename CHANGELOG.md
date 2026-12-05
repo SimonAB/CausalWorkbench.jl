@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quick-start and temporal tutorial prefer time-indexed DAGMakie `@dag`
   (`A(t) → Y(t)`, `Y(t) → Y(t+1)`) for edge lags; node support / mechanisms
   remain explicit `SetNodeMetadata` declarations.
+- Docs CI pins CausalDynamics `v0.7.0` / DAGMakie `v0.4.1` / CausalTargeted
+  `v0.6.1` via `docs/Project.toml` `[sources]` (General still lags those tips),
+  and splits `using` from `@dag` in Documenter `@example` blocks so the macro
+  is in scope.
 
 ## 0.1.0 - 2026-12-02
 
