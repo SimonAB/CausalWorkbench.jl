@@ -6,14 +6,11 @@ DAGMakie = "4e3bd891-6b6d-4d36-a31e-f0404dd10c7d"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 
 [sources]
-CausalDynamics = {rev = "v0.7.0", url = "https://github.com/SimonAB/CausalDynamics.jl.git"}
-CausalTargeted = {rev = "v0.6.1", url = "https://github.com/SimonAB/CausalTargeted.jl.git"}
-CausalWorkbench = {path = "/Users/s_a_b/SynologyDrive/Work/Projects/CDCS/packages/CausalWorkbench.jl"}
-DAGMakie = {rev = "v0.4.1", url = "https://github.com/SimonAB/DAGMakie.jl.git"}
+CausalWorkbench = {path = ".."}
 
 [compat]
 CausalDynamics = "0.7"
 CausalTargeted = "0.6"
-DAGMakie = "0.4"
+DAGMakie = "0.4.7"
 Documenter = "1"
 julia = "1.12, 1.13"
