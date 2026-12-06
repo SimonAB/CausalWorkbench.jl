@@ -1,6 +1,6 @@
 # Interactive Temporal DAG Case Studies
 
-Three reproducible case studies from [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/) use `CausalWorkbench.jl` alongside `CausalDynamics.jl` to unroll discrete-time causal models, check transition edge parity between `workbench_temporal_payload` and `unroll_temporal_dag`, and open each temporal specification in `dag_studio(...)` for interactive horizon scrubbing.
+Two reproducible case studies from [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/) use `CausalWorkbench.jl` alongside `CausalDynamics.jl` to unroll discrete-time causal models, check transition edge parity between `workbench_temporal_payload` and `unroll_temporal_dag`, and open each temporal specification in `dag_studio(...)` for interactive horizon scrubbing.
 
 Each launch snippet below runs from the CDCS repository root in an interactive Julia session started with `julia --project=. --threads=1 -i` (the showcase scripts include `scripts/ensure_packages.jl` to load the local workspace packages).
 
@@ -44,24 +44,4 @@ Launch the temporal graph in `CausalWorkbench`:
 ```julia
 include("scripts/showcases/miguel_kremer/cdm.jl")
 CausalWorkbench.dag_studio(miguel_kremer_temporal_spec(); horizon=3)
-```
-
-## Bracho-Estévanez et al. (2026): Migratory Bird Seed Dispersal
-
-**Primary citation:** Bracho-Estévanez, C. A., González-Moreno, P., Onrubia, A., Rösner, S., Morales, J. M., & González-Varo, J. P. (2026). Migrant frugivorous birds assist plants in tracking climate change: a first spatially explicit approach. *Journal of Ecology*, *114*(11), e70483. [doi:10.1111/1365-2745.70483](https://doi.org/10.1111/1365-2745.70483). Companion movement and retention study and archive: Bracho-Estévanez et al. (2025), [doi:10.1098/rspb.2025.1545](https://doi.org/10.1098/rspb.2025.1545); Figshare v1, [doi:10.6084/m9.figshare.31190359.v1](https://doi.org/10.6084/m9.figshare.31190359.v1).
-
-The showcase in `scripts/showcases/morales/cdm.jl` models timed seed ingestion during songbird migration using `TemporalDAGSpec(; entity = :bird, ...)` and `DiscreteTimeCDM`:
-
-- **Mixed temporal supports:** three `GlobalSupport()` attribute nodes (`:departure_step`, `:retention_steps`, and the intervened `:ingestion_time`) enter pointwise state and event nodes (`:position`, `:ingested_at`, `:deposited`, and `:deposition_location`).
-- **Step ordering:** movement precedes ingestion within each step (`departure_step -> position -> ingested_at` at lag 0), ingestion state persists across steps (`ingested_at -> ingested_at` at lag 1), retention duration triggers deposition (`ingested_at -> deposited` at lag 1, `retention_steps -> deposited` at lag 0), and current position together with deposition determines `deposition_location`.
-
-Across 20,000 paired draws of departure and retention (8,936 eligible at the stopover for both schedules), delaying ingestion from step 1 to step 2 increases deposition away from the stopover by step 12 from `45.8%` to `60.8%` (`+14.97` percentage points, paired Monte Carlo standard error `0.42` percentage points). `scripts/showcases/morales/temporal_figure.jl` checks full edge parity between `CausalWorkbench.workbench_temporal_payload(state, 2)` and `CausalDynamics.unroll_temporal_dag(spec, 2)` before rendering the ``t = 1 \to t = 2`` transition.
-
-![One-step migratory seed ingestion, bird movement, and deposition transition from Bracho-Estévanez et al. (2026)](assets/showcases/morales_temporal_graph.svg)
-
-Launch the temporal graph in `CausalWorkbench`:
-
-```julia
-include("scripts/showcases/morales/cdm.jl")
-CausalWorkbench.dag_studio(morales_temporal_spec(); horizon=3)
 ```

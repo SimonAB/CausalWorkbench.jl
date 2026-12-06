@@ -1,5 +1,7 @@
 # CausalWorkbench.jl
 
+Part of the [Causal Dynamics of Complex Systems (CDCS)](https://simonab.github.io/cdcs/) Julia package ecosystem.
+
 Interactive causal modelling workbench for [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/), mounting `DAGMakie.jl`'s browser DAG Studio beside `CausalDynamics.jl` temporal unrolling and longitudinal identification diagnostics.
 
 ## Capabilities (Phases 2–4)
@@ -108,10 +110,9 @@ to keep the server running until `Ctrl-C`.
 
 ## Reproducible case studies
 
-Three CDCS showcases verify `CausalWorkbench.jl` temporal unrolling (`workbench_temporal_payload`) against `CausalDynamics.unroll_temporal_dag` and open each model in `dag_studio(...)` for interactive horizon scrubbing. See the [Case Studies](https://simonab.github.io/CausalWorkbench.jl/dev/showcases/) page ([source](docs/src/showcases.md)) for diagrams, citations, and launch commands.
+Two CDCS showcases verify `CausalWorkbench.jl` temporal unrolling (`workbench_temporal_payload`) against `CausalDynamics.unroll_temporal_dag` and open each model in `dag_studio(...)` for interactive horizon scrubbing. See the [Case Studies](https://simonab.github.io/CausalWorkbench.jl/dev/showcases/) page ([source](docs/src/showcases.md)) for diagrams, citations, and launch commands.
 
 | Study | Temporal structure | Workbench role | CDCS script |
 | --- | --- | --- | --- |
 | Sugihara et al. (2012) ([doi:10.1126/science.1227079](https://doi.org/10.1126/science.1227079)) | Observationally matched direct coupling (`X(t-1) -> Y(t)`) vs shared latent driver (`U(t) -> X(t)`, `U(t-1) -> Y(t)`) | Unrolls and verifies `t = 1 -> 2` transitions; lets readers scrub the structural difference behind divergent `do(X_t)` responses | `scripts/showcases/sugihara/intervention.jl` |
 | Miguel & Kremer (2004) ([doi:10.1111/j.1468-0262.2004.00481.x](https://doi.org/10.1111/j.1468-0262.2004.00481.x)) | Semi-annual helminth transmission, latent environmental reservoir, spatial MDA spillover, and school attendance | Unrolls 6-month feedback edges (`Reservoir`, `Infection`, `Attendance`) with verified `CausalDynamics` edge parity | `scripts/showcases/miguel_kremer/cdm.jl` |
-| Bracho-Estévanez et al. (2026) ([doi:10.1111/1365-2745.70483](https://doi.org/10.1111/1365-2745.70483)) | Migratory seed dispersal combining `GlobalSupport()` timing inputs with pointwise movement, ingestion, and deposition | Unrolls mixed global-attribute and pointwise-state transitions and exposes step-by-step deposition in `dag_studio` | `scripts/showcases/morales/cdm.jl` |
