@@ -42,42 +42,27 @@ function save_room(path::AbstractString, state::DAGState)
     return String(path)
 end
 
+_serialise_meta_value(v::NodeMechanism) = Dict{String, Any}(
+    "intercept" => v.intercept,
+    "noise_sd" => v.noise_sd,
+    "link" => string(v.link),
+    "weights" => Dict(string(wk) => wv for (wk, wv) in v.weights),
+)
+_serialise_meta_value(::CausalDynamics.PointwiseSupport) = "pointwise"
+_serialise_meta_value(::CausalDynamics.GlobalSupport) = "global"
+_serialise_meta_value(::CausalDynamics.FromOnsetSupport) = "from_onset"
+_serialise_meta_value(v::CausalDynamics.ReferentSpec) = string(v.id)
+_serialise_meta_value(v::Symbol) = string(v)
+_serialise_meta_value(v::Union{Real, AbstractString, Bool, Nothing}) = v
+_serialise_meta_value(v) = string(v)
+
 function _serialise_node_metadata(meta::AbstractDict)
     out = Dict{String, Any}()
     for (k, v) in meta
-        ks = string(k)
-        if v isa NodeMechanism
-            out[ks] = Dict{String, Any}(
-                "intercept" => v.intercept,
-                "noise_sd" => v.noise_sd,
-                "link" => string(v.link),
-                "weights" => Dict(string(wk) => wv for (wk, wv) in v.weights),
-            )
-        elseif v isa CausalDynamics.PointwiseSupport
-            out[ks] = "pointwise"
-        elseif v isa CausalDynamics.GlobalSupport
-            out[ks] = "global"
-        elseif v isa CausalDynamics.FromOnsetSupport
-            out[ks] = "from_onset"
-            out["onset_time"] = v.onset
-        elseif v isa CausalDynamics.ReferentSpec
-            out[ks] = string(v.id)
-        elseif v isa Symbol
-            out[ks] = string(v)
-        elseif v isa Union{Real, AbstractString, Bool, Nothing}
-            out[ks] = v
-        else
-            out[ks] = string(v)
-        end
+        out[string(k)] = _serialise_meta_value(v)
+        v isa CausalDynamics.FromOnsetSupport && (out["onset_time"] = v.onset)
     end
     return out
-end
-
-function _parse_node_type_str(s::AbstractString)
-    for nt in instances(NodeType)
-        string(nt) == s && return nt
-    end
-    return Observed
 end
 
 """
@@ -95,7 +80,7 @@ function load_room(path::AbstractString)
     for nd in get(raw, "nodes", Any[])
         id = NodeID(string(nd["id"]))
         label = string(nd["label"])
-        nt = _parse_node_type_str(string(get(nd, "node_type", "Observed")))
+        nt = something(DAGMakie._parse_enum(NodeType, string(get(nd, "node_type", "Observed"))), Observed)
         pos_raw = get(nd, "position", [0.0, 0.0])
         pos = (Float64(pos_raw[1]), Float64(pos_raw[2]))
         meta = Dict{Symbol, Any}()
@@ -114,7 +99,7 @@ function load_room(path::AbstractString)
     end
 
     for e in get(raw, "edges", Any[])
-        et = string(get(e, "type", "Directed")) == "Bidirected" ? Bidirected : Directed
+        et = something(DAGMakie._parse_enum(EdgeType, string(get(e, "type", "Directed"))), Directed)
         lag = get(e, "lag", nothing)
         lag_val = lag === nothing ? nothing : Int(lag)
         apply_command!(state, AddEdge(NodeID(string(e["src"])), NodeID(string(e["dst"])); edge_type = et, lag = lag_val))
@@ -242,22 +227,18 @@ function dispatch_shared_command!(room::SharedWorkbenchRoom, client_id::String, 
     return reply
 end
 
-function _apply_shared_feedback!(
+function _with_room_broadcast!(
+    f,
     room::SharedWorkbenchRoom,
-    client_id::AbstractString,
-    src::NodeID,
-    dst::NodeID,
-    lag::Int,
+    origin_client_id::AbstractString,
 )
     ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
     snap, peers, origin = lock(room.lock) do
-        enable_temporal_feedback!(room.studio.state, src, dst; lag = lag)
-        if room.persist_path !== nothing
-            save_room(room.persist_path, room.studio.state)
-        end
+        f(room.studio.state)
+        room.persist_path !== nothing && save_room(room.persist_path, room.studio.state)
         s = ext.studio_snapshot(room.studio)
-        p = [(cid, obs) for (cid, obs) in room.subscribers if cid != client_id]
-        o = get(room.subscribers, client_id, nothing)
+        p = [(cid, obs) for (cid, obs) in room.subscribers if cid != origin_client_id]
+        o = get(room.subscribers, origin_client_id, nothing)
         (s, p, o)
     end
     payload = Bonito.JSON.json((; snapshot = snap, broadcast = true))
@@ -271,30 +252,20 @@ function _apply_shared_feedback!(
     return snap
 end
 
-function _broadcast_shared_snapshot!(
+function _apply_shared_feedback!(
     room::SharedWorkbenchRoom,
     client_id::AbstractString,
+    src::NodeID,
+    dst::NodeID,
+    lag::Int,
 )
-    ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
-    snap, peers, origin = lock(room.lock) do
-        if room.persist_path !== nothing
-            save_room(room.persist_path, room.studio.state)
-        end
-        s = ext.studio_snapshot(room.studio)
-        p = [(cid, obs) for (cid, obs) in room.subscribers if cid != client_id]
-        o = get(room.subscribers, client_id, nothing)
-        (s, p, o)
+    return _with_room_broadcast!(room, client_id) do state
+        enable_temporal_feedback!(state, src, dst; lag = lag)
     end
-    payload = Bonito.JSON.json((; snapshot = snap, broadcast = true))
-    origin !== nothing && (origin[] = Bonito.JSON.json((; snapshot = snap)))
-    for (_, peer_obs) in peers
-        try
-            peer_obs[] = payload
-        catch
-        end
-    end
-    return snap
 end
+
+_broadcast_shared_snapshot!(room::SharedWorkbenchRoom, client_id::AbstractString) =
+    _with_room_broadcast!(Returns(nothing), room, client_id)
 
 function _demote_shared_to_dag!(
     room::SharedWorkbenchRoom,
@@ -315,9 +286,11 @@ function _shared_workbench_app(
     initial_open::Bool = true,
 )
     ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
-    studio_assets = ext.ASSETS
-    script = Bonito.JSCode([Bonito.JSString(read(joinpath(studio_assets, "studio.js"), String))])
-    style = read(joinpath(studio_assets, "studio.css"), String)
+    js_paths = isdefined(ext, :studio_js_assets) ?
+        ext.studio_js_assets() :
+        [joinpath(ext.ASSETS, "scm_notation.js"), joinpath(ext.ASSETS, "studio.js")]
+    script = Bonito.JSCode([Bonito.JSString(join(read.(js_paths, String), "\n"))])
+    style = read(joinpath(ext.ASSETS, "studio.css"), String)
     drawer = workbench_drawer_panel(; horizon = horizon, data = room.data, initial_open = initial_open, room = room)
 
     return Bonito.App(; title = String(title)) do session, request
@@ -390,7 +363,8 @@ function shared_workbench(
 )
     1 <= port <= 65535 || throw(ArgumentError("port must lie in 1:65535."))
     app = _shared_workbench_app(room; horizon, title)
-    purl = proxy_url === nothing ? nothing : rstrip(String(proxy_url), '/')
+    # Bonito treats "" as "use local listen URL"; `nothing` crashes in join_url/rstrip.
+    purl = proxy_url === nothing ? "" : rstrip(String(proxy_url), '/')
     return Bonito.Server(app, "127.0.0.1", port; proxy_url = purl)
 end
 

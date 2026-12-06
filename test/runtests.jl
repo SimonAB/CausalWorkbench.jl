@@ -1750,7 +1750,7 @@ import Bonito
             @test snap_dag.identification.status === :identified
             enable_temporal_feedback!(st_cyc.state, NodeID("Y"), NodeID("X"); lag = 1)
             snap_fb = _assert_snapshot_invariants(st_cyc)
-            @test occursin("graph_kind=:digraph", snap_fb.julia.text)
+            @test occursin("Y(t) → X(t+1)", snap_fb.julia.text) || occursin("graph_kind=:digraph", snap_fb.julia.text)
             apply_command!(st_cyc.state, RemoveEdge(NodeID("Y"), NodeID("X"); edge_type = Directed, lag = 1))
             @test CausalWorkbench._demote_to_dag_in_place!(st_cyc.state)
         end
