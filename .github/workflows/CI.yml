@@ -63,6 +63,7 @@ jobs:
               Pkg.develop([
                 PackageSpec(url="https://github.com/SimonAB/CausalDynamics.jl.git"),
                 PackageSpec(url="https://github.com/SimonAB/CausalTargeted.jl.git"),
+                PackageSpec(url="https://github.com/SimonAB/DAGMakie.jl.git"),
                 PackageSpec(path=pkg_path),
               ])
             end

@@ -7,15 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 0.1.1 - 2026-12-06
+
 ### Changed
 
+- Refactored `shared_workbench.jl`: multiple-dispatch metadata serialisation,
+  shared `_with_room_broadcast!` helper, `DAGMakie._parse_enum` reuse, and loading
+  `scm_notation.js` + `studio.js` via `DAGMakieBonitoExt.studio_js_assets()`.
 - Quick-start and temporal tutorial prefer time-indexed DAGMakie `@dag`
   (`A(t) → Y(t)`, `Y(t) → Y(t+1)`) for edge lags; node support / mechanisms
   remain explicit `SetNodeMetadata` declarations.
-- Docs CI pins CausalDynamics `v0.7.0` / DAGMakie `v0.4.1` / CausalTargeted
-  `v0.6.1` via `docs/Project.toml` `[sources]` (General still lags those tips),
-  and splits `using` from `@dag` in Documenter `@example` blocks so the macro
-  is in scope.
+- Widened compat for `CausalDynamics` `0.7` and `DAGMakie` `0.4.7`.
+
+### Fixed
+
+- Normalised `proxy_url = nothing` to `""` for Bonito in `shared_workbench`.
+- Updated the feedback-export invariant test for `DAGMakie` `@dag` timed syntax.
 
 ## 0.1.0 - 2026-12-02
 

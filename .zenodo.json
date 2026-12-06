@@ -1,0 +1,30 @@
+{
+    "title": "CausalWorkbench.jl",
+    "description": "Interactive browser workbench for temporal causal graph unrolling, shared-U counterfactual simulation, data falsification, Quarto widgets, and collaborative rooms in Julia.",
+    "upload_type": "software",
+    "creators": [
+        {
+            "name": "Babayan, Simon A.",
+            "orcid": "0000-0002-4949-1117",
+            "affiliation": "University of Glasgow"
+        }
+    ],
+    "access_right": "open",
+    "license": "MIT",
+    "related_identifiers": [
+        {
+            "scheme": "url",
+            "identifier": "https://github.com/SimonAB/CausalWorkbench.jl",
+            "relation": "isSupplementTo"
+        }
+    ],
+    "keywords": [
+        "julia",
+        "causal inference",
+        "causal dynamics",
+        "DAG",
+        "interactive workbench",
+        "Bonito",
+        "DAGMakie"
+    ]
+}
