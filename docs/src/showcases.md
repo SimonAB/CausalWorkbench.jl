@@ -1,6 +1,6 @@
 # Interactive Temporal DAG Case Studies
 
-Two reproducible case studies from [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/) use `CausalWorkbench.jl` alongside `CausalDynamics.jl` to unroll discrete-time causal models, check transition edge parity between `workbench_temporal_payload` and `unroll_temporal_dag`, and open each temporal specification in `dag_studio(...)` for interactive horizon scrubbing.
+Reproducible case studies from [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/) use `CausalWorkbench.jl` alongside `CausalDynamics.jl` to unroll discrete-time causal models, check transition edge parity between `workbench_temporal_payload` and `unroll_temporal_dag`, and open each temporal specification in `dag_studio(...)` for interactive horizon scrubbing.
 
 Each launch snippet below runs from the CDCS repository root in an interactive Julia session started with `julia --project=. --threads=1 -i` (the showcase scripts include `scripts/ensure_packages.jl` to load the local workspace packages).
 
@@ -44,4 +44,17 @@ Launch the temporal graph in `CausalWorkbench`:
 ```julia
 include("scripts/showcases/miguel_kremer/cdm.jl")
 CausalWorkbench.dag_studio(miguel_kremer_temporal_spec(); horizon=3)
+```
+
+## Hernán & Robins NHEFS: Cessation and Weight
+
+**Primary citation:** Hernán, M. A., & Robins, J. M. (2020). *Causal Inference: What If*. Chapman & Hall/CRC. Public extract: [`causaldata::nhefs`](https://vincentarelbundock.github.io/Rdatasets/doc/causaldata/nhefs.html).
+
+The showcase in `scripts/showcases/nhefs/cdm.jl` builds an annual `:quit` → `:weight` `TemporalDAGSpec` and `DiscreteTimeCDM` calibrated to the textbook IPW order of magnitude (`≈ +3.2` kg). Shared-`U` trajectories contrast sustained abstinence (`+3.50` kg by year 11 versus continued smoking) with a one-year quit pulse (`+0.32` kg retained). `scripts/showcases/nhefs/temporal_figure.jl` verifies workbench/CDM edge parity on the `t = 1 → 2` transition.
+
+![Two-slice NHEFS cessation–weight temporal transition](assets/showcases/nhefs_temporal_graph.svg)
+
+```julia
+include("scripts/showcases/nhefs/cdm.jl")
+CausalWorkbench.dag_studio(nhefs_temporal_spec(); horizon=3)
 ```
