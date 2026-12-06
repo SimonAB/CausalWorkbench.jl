@@ -69,6 +69,8 @@ multiple dispatch:
 3. Share the printed `https://<host>.<tailnet>.ts.net/?token=...` link with collaborators (no Tailscale or Julia needed on their side).
 4. Run `close(live)` to stop both the Bonito server and Tailscale Funnel cleanly.
 
+See the [Self-Hosted Rooms & Tailscale](https://simonab.github.io/CausalWorkbench.jl/dev/shared_rooms/) guide ([source](docs/src/shared_rooms.md)) for mode comparisons (`:local`, `:serve`, `:funnel`), Tailscale prerequisites, `proxy_url` reverse-proxy setup, and security notes.
+
 ## Quick start
 
 The example below builds a rolled host–parasite feedback graph (`Genotype → ImmuneState ↔ Burden`, with `Treatment → ImmuneState` and `Treatment → Burden`) with biological structural mechanisms and launches the workbench at `http://127.0.0.1:8091`:

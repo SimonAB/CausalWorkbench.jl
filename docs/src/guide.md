@@ -51,6 +51,10 @@ println(room.url)
 close(room)
 ```
 
+See [Self-Hosted Collaborative Rooms & Tailscale](shared_rooms.md) for mode
+comparisons, Tailscale setup, custom reverse proxies (`proxy_url`), and security
+guidance.
+
 ## Export an offline widget
 
 ```julia

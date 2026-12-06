@@ -17,6 +17,7 @@ makedocs(
         "Home" => "index.md",
         "Tutorial" => "tutorial-temporal.md",
         "User Guide" => "guide.md",
+        "Self-Hosted Rooms & Tailscale" => "shared_rooms.md",
         "Case Studies" => "showcases.md",
         "API Reference" => "api.md",
         "References" => "references.md",
