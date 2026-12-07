@@ -16,6 +16,7 @@ see [Unrolling and querying in CausalDynamics](https://simonab.github.io/CausalD
 ```@docs
 to_temporal_spec
 from_temporal_spec
+from_temporal_unrolling
 unroll_state
 diagnose_longitudinal_query
 to_temporal_julia_code
