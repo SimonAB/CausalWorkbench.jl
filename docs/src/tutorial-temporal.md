@@ -88,6 +88,48 @@ added and half the preceding difference carries over. With zero noise, the
 model implies the same contrast for every unit. To delay treatment to the first
 transition, set the third argument of `ExecutableIntervention` to `1`.
 
+## Revise the same model in a live session
+
+The authored `state` can be passed directly to Studio. A live session can edit
+arrows, metadata and mechanism parameters and run new simulations; the offline
+widget below selects among results computed at build time.
+
+```julia
+using Bonito
+server = dag_studio(state; temporal = true)
+# After exploring the model:
+close(server)
+```
+
+Try changing the carry-over coefficient from `0.5` to `0` and predict the
+terminal contrast before simulating. With the original coefficients restored,
+delay intervention to the first transition and compare with the Julia call
+above. A new graph or mechanism describes a different model; regenerate any
+static export intended to show it.
+
+### Inspect an exact unrolling
+
+When an analysis already supplies an unrolled graph, use its dedicated adapter
+rather than interpreting it as a rolled template. This preserves exactly the
+represented occasions and edges and does not add executable mechanisms.
+
+```@example temporal-tutorial
+using CausalDynamics, Graphs
+specification = to_temporal_spec(state)
+unrolled = unroll_temporal_dag(specification, T)
+inspection = from_temporal_unrolling(unrolled;
+    exposure = (:A, 0), outcome = (:Y, T))
+@assert nv(derive_graph(inspection).graph) == nv(unrolled.graph)
+@assert ne(derive_graph(inspection).graph) == ne(unrolled.graph)
+(nodes = nv(unrolled.graph), edges = ne(unrolled.graph))
+```
+
+In a live session, `dag_studio(unrolled)` opens this exact graph. Use
+`horizon_builder = h -> unroll_temporal_dag(specification, h)` when the intended
+horizon change is precisely this specification's unrolling. Window-specific
+baseline edges or omitted prebaseline states require a builder that preserves
+those declarations; see the [session guide](guide.md).
+
 ## Explore the offline widget
 
 Set the dose to `0` and compare the two burden trajectories. At dose `2`, trace
