@@ -1,5 +1,7 @@
 # CausalWorkbench.jl
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24897293.svg)](https://doi.org/10.5281/zenodo.24897293)
+
 Part of the [Causal Dynamics of Complex Systems (CDCS)](https://simonab.github.io/cdcs/) Julia package ecosystem.
 
 Interactive causal modelling workbench for [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/), mounting `DAGMakie.jl`'s browser DAG Studio beside `CausalDynamics.jl` temporal unrolling and longitudinal identification diagnostics.
@@ -118,4 +120,12 @@ CDCS showcases verify `CausalWorkbench.jl` temporal unrolling (`workbench_tempor
 | --- | --- | --- | --- |
 | Sugihara et al. (2012) ([doi:10.1126/science.1227079](https://doi.org/10.1126/science.1227079)) | Observationally matched direct coupling (`X(t-1) -> Y(t)`) vs shared latent driver (`U(t) -> X(t)`, `U(t-1) -> Y(t)`) | Unrolls and verifies `t = 1 -> 2` transitions; lets readers scrub the structural difference behind divergent `do(X_t)` responses | `scripts/showcases/sugihara/intervention.jl` |
 | Miguel & Kremer (2004) ([doi:10.1111/j.1468-0262.2004.00481.x](https://doi.org/10.1111/j.1468-0262.2004.00481.x)) | Semi-annual helminth transmission, latent environmental reservoir, spatial MDA spillover, and school attendance | Unrolls 6-month feedback edges (`Reservoir`, `Infection`, `Attendance`) with verified `CausalDynamics` edge parity | `scripts/showcases/miguel_kremer/cdm.jl` |
+
+## License
+
+MIT © Simon A. Babayan
+
+## Citation
+
+If you use `CausalWorkbench.jl` in academic work, please cite [`CITATION.cff`](CITATION.cff) (DOI: [10.5281/zenodo.24897293](https://doi.org/10.5281/zenodo.24897293)).
 | Hernán & Robins NHEFS | Annual smoking cessation (`quit`) and body weight | Verifies `t = 1 -> 2` cessation–weight edges; sustained quit vs pulse schedules under shared `U` | `scripts/showcases/nhefs/cdm.jl` |
