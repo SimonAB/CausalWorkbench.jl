@@ -148,6 +148,97 @@ function from_temporal_spec(spec::CausalDynamics.TemporalDAGSpec)
     return state
 end
 
+"""
+    from_temporal_unrolling(unrolling::CausalDynamics.TemporalUnrolling;
+        exposure=nothing, outcome=nothing, latent=Symbol[], conditioning=Symbol[]) -> DAGState
+
+Convert an exact pre-unrolled `CausalDynamics.TemporalUnrolling` into a static
+`:dag` `DAGState`, preserving exact node/edge identity, single-node attributes,
+baseline exceptions, and query mappings without fabricating executable
+mechanisms or re-unrolling from a stationary lag template.
+"""
+function from_temporal_unrolling(
+    unrolling::CausalDynamics.TemporalUnrolling;
+    exposure::Union{Nothing, Tuple{Symbol, Union{Nothing, Int}}, Symbol} = nothing,
+    outcome::Union{Nothing, Tuple{Symbol, Union{Nothing, Int}}, Symbol} = nothing,
+    latent::AbstractVector = Any[],
+    conditioning::AbstractVector = Any[],
+)
+    state = DAGState(; graph_kind = :dag)
+    spec_by_name = Dict(nd.name => nd for nd in unrolling.spec.nodes)
+    var_order = Dict(nd.name => i for (i, nd) in enumerate(unrolling.spec.nodes))
+    idx_to_id = Vector{NodeID}(undef, length(unrolling.index_node))
+
+    latent_set = Set(latent)
+    cond_set = Set(conditioning)
+    lat_ids = NodeID[]
+    cond_ids = NodeID[]
+
+    for (idx, (var, t)) in enumerate(unrolling.index_node)
+        label = CausalDynamics.temporal_node_label(unrolling, idx)
+        nid = NodeID(label)
+        idx_to_id[idx] = nid
+        nd = get(spec_by_name, var, nothing)
+        meta = Dict{Symbol, Any}(
+            :pre_unrolled => true,
+            :temporal_variable => var,
+            :temporal_time => t,
+        )
+        if nd !== nothing
+            meta[:value_representation] = nd.value_representation
+            if nd.temporal_support isa CausalDynamics.PointwiseSupport
+                meta[:temporal_support] = :pointwise
+            elseif nd.temporal_support isa CausalDynamics.GlobalSupport
+                meta[:temporal_support] = :global
+            elseif nd.temporal_support isa CausalDynamics.FromOnsetSupport
+                meta[:temporal_support] = :from_onset
+                meta[:onset_time] = nd.onset_time
+            else
+                meta[:temporal_support] = nd.temporal_support
+            end
+            nd.referent !== nothing && (meta[:referent_id] = nd.referent.id)
+        end
+        col = t === nothing ? 0.0 : Float64(t)
+        row = Float64(get(var_order, var, idx))
+        apply_command!(state, AddNode(nid, label; position = (col * 2.5, row * 1.6), metadata = meta))
+        if (var in latent_set) || ((var, t) in latent_set)
+            push!(lat_ids, nid)
+        end
+        if (var in cond_set) || ((var, t) in cond_set)
+            push!(cond_ids, nid)
+        end
+    end
+
+    for e in Graphs.edges(unrolling.graph)
+        apply_command!(state, AddEdge(idx_to_id[Graphs.src(e)], idx_to_id[Graphs.dst(e)]))
+    end
+
+    _resolve_unrolled_query(spec_val) = if spec_val === nothing
+        nothing
+    elseif spec_val isa Tuple{Symbol, Union{Nothing, Int}}
+        haskey(unrolling.node_index, spec_val) ? idx_to_id[unrolling.node_index[spec_val]] :
+            throw(ArgumentError("unrolled node $(spec_val) not found in TemporalUnrolling"))
+    elseif spec_val isa Symbol
+        haskey(unrolling.node_index, (spec_val, nothing)) ? idx_to_id[unrolling.node_index[(spec_val, nothing)]] :
+            throw(ArgumentError("single node :$(spec_val) not found in TemporalUnrolling; pass (:$spec_val, t) for pointwise nodes"))
+    end
+
+    exp_id = _resolve_unrolled_query(exposure)
+    out_id = _resolve_unrolled_query(outcome)
+    if exp_id !== nothing || out_id !== nothing || !isempty(cond_ids) || !isempty(lat_ids)
+        apply_command!(state, SetQuery(DAGQuery(
+            exposure = exp_id === nothing ? NodeID[] : [exp_id],
+            outcome = out_id === nothing ? NodeID[] : [out_id],
+            conditioning = cond_ids,
+            latent = lat_ids,
+        )))
+    end
+
+    empty!(state.history.undo)
+    empty!(state.history.redo)
+    return state
+end
+
 function _format_unrolled_node(var::Symbol, t::Union{Nothing, Int}, label_map::AbstractDict{Symbol, String})
     base = get(label_map, var, string(var))
     return t === nothing ? base : string(base, "[", t, "]")

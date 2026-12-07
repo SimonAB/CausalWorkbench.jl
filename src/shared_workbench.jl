@@ -545,6 +545,8 @@ function _workbench_dag_studio(
     title::AbstractString = "Causal DAG Studio",
     horizon::Union{Nothing, Int} = nothing,
     temporal::Union{Nothing, Bool} = nothing,
+    pre_unrolled::Bool = false,
+    horizon_builder::Union{Nothing, Function} = nothing,
     data::Union{Nothing, DataFrames.DataFrame} = nothing,
     share::Symbol = :none,
     token::Union{Nothing, Symbol, AbstractString} = :auto,
@@ -554,8 +556,17 @@ function _workbench_dag_studio(
     share in (:none, :local, :serve, :funnel) ||
         throw(ArgumentError("share must be :none, :local, :serve, or :funnel, got $(repr(share))."))
 
+    is_pre_unrolled = pre_unrolled || any(
+        n -> get(n.metadata, :pre_unrolled, false) === true,
+        values(state.semantics.nodes),
+    )
+
     h = something(horizon, 3)
-    show_temporal = temporal === nothing ? (horizon !== nothing || _is_temporal_state(state)) : temporal
+    show_temporal = if is_pre_unrolled
+        false
+    else
+        temporal === nothing ? (horizon !== nothing || _is_temporal_state(state)) : temporal
+    end
     show_data = data !== nothing
     initial_open = show_temporal || show_data
 
@@ -578,6 +589,8 @@ function _workbench_dag_studio(
 
     active_panels = if !isempty(panels)
         panels
+    elseif is_pre_unrolled
+        show_data ? Function[data_panel(; data = data)] : Function[]
     else
         Function[workbench_drawer_panel(; horizon = h, data = data, initial_open = initial_open)]
     end
@@ -602,6 +615,30 @@ function DAGMakie.dag_studio(
     kwargs...,
 )
     return DAGMakie.dag_studio(from_temporal_spec(spec); horizon = horizon, kwargs...)
+end
+
+function DAGMakie.dag_studio(
+    unrolling::CausalDynamics.TemporalUnrolling;
+    exposure::Union{Nothing, Tuple{Symbol, Union{Nothing, Int}}, Symbol} = nothing,
+    outcome::Union{Nothing, Tuple{Symbol, Union{Nothing, Int}}, Symbol} = nothing,
+    latent::AbstractVector = Any[],
+    conditioning::AbstractVector = Any[],
+    horizon_builder::Union{Nothing, Function} = nothing,
+    kwargs...,
+)
+    state = from_temporal_unrolling(
+        unrolling;
+        exposure = exposure,
+        outcome = outcome,
+        latent = latent,
+        conditioning = conditioning,
+    )
+    return DAGMakie.dag_studio(
+        state;
+        pre_unrolled = true,
+        horizon_builder = horizon_builder,
+        kwargs...,
+    )
 end
 
 function DAGMakie.dag_studio(

@@ -38,7 +38,7 @@ function __init__()
     return nothing
 end
 
-export to_temporal_spec, from_temporal_spec, unroll_state, diagnose_longitudinal_query
+export to_temporal_spec, from_temporal_spec, from_temporal_unrolling, unroll_state, diagnose_longitudinal_query
 export to_temporal_julia_code, workbench_temporal_payload
 export NodeMechanism, ExecutableIntervention, simulate_workbench
 export workbench_simulation_payload

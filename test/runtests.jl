@@ -1755,4 +1755,36 @@ import Bonito
             @test CausalWorkbench._demote_to_dag_in_place!(st_cyc.state)
         end
     end
+
+    @testset "Exact-unrolled DAG mode (issue #1)" begin
+        spec = TemporalDAGSpec(
+            nodes = [
+                TemporalNodeSpec(:A; temporal_support = FromOnsetSupport(0)),
+                TemporalNodeSpec(:X),
+                TemporalNodeSpec(:Y),
+            ],
+            edges = [LaggedEdge(:X, :Y, 1)],
+            baseline_edges = [LaggedEdge(:Y, :X, 0)],
+            transition_edges = [LaggedEdge(:A, :Y, 0), LaggedEdge(:X, :Y, 0)],
+        )
+        u = unroll_temporal_dag(spec, 3; start_time = 1)
+        st = from_temporal_unrolling(u; exposure = :A, outcome = (:Y, 3), conditioning = [(:X, 1)])
+
+        @test st.semantics.graph_kind === :dag
+        @test length(st.semantics.nodes) == length(u.index_node)
+        @test length(st.semantics.edges) == Graphs.ne(u.graph)
+        @test st.query.exposure == [NodeID("A")]
+        @test st.query.outcome == [NodeID("Y[3]")]
+        @test NodeID("X[1]") in st.query.conditioning
+        @test st.semantics.nodes[NodeID("A")].metadata[:temporal_support] === :from_onset
+        @test st.semantics.nodes[NodeID("A")].metadata[:pre_unrolled] === true
+        # Baseline exception Y[1] -> X[1] preserved; no fabricated mechanism
+        edge_pairs = Set((e.src, e.dst) for e in st.semantics.edges)
+        @test (NodeID("Y[1]"), NodeID("X[1]")) in edge_pairs
+        @test !((NodeID("X[1]"), NodeID("Y[1]")) in edge_pairs)
+        @test !((NodeID("A"), NodeID("Y[1]")) in edge_pairs)
+        @test (NodeID("A"), NodeID("Y[2]")) in edge_pairs
+        @test !haskey(st.semantics.nodes[NodeID("Y[2]")].metadata, :mechanism)
+        @test applicable(dag_studio, u)
+    end
 end
