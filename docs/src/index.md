@@ -10,6 +10,10 @@ a lagged graph, check a trajectory against its equations and explore it in a
 browser. The [user guide](guide.md) covers live Studio sessions and static
 exports. The [API reference](api.md) specifies the model and widget interfaces.
 
+## Role in the CDCS strata
+
+`CausalWorkbench.jl` serves as the **cross-stratum interactive lens** over the CDCS ecosystem. Inside a single `dag_studio(...)` session, it unites **Structural** `@dag` editing and d-separation falsification, **Dynamical** temporal unrolling and shared-`U` trajectory sparklines, and **Observable** certificate-gated LMTP estimation. When inspecting pre-unrolled temporal graphs, it preserves the exact unrolled structure rather than re-unrolling generically and surfaces `unmeasured_prebaseline` warnings alongside the graph. For the conceptual treatment of strata and Pearl's causal hierarchy, see [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/) and the [Strata × PCH × Packages](https://github.com/SimonAB/causal-dynamics-book/blob/main/packages/DESIGN_PRINCIPLES.md#strata--pch--packages) map.
+
 ## Workbench capabilities
 
 The workbench provides:
