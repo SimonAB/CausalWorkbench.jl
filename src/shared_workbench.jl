@@ -53,6 +53,8 @@ _serialise_meta_value(::CausalDynamics.GlobalSupport) = "global"
 _serialise_meta_value(::CausalDynamics.FromOnsetSupport) = "from_onset"
 _serialise_meta_value(v::CausalDynamics.ReferentSpec) = string(v.id)
 _serialise_meta_value(v::Symbol) = string(v)
+_serialise_meta_value(v::Tuple) = Any[_serialise_meta_value(x) for x in v]
+_serialise_meta_value(v::AbstractVector) = Any[_serialise_meta_value(x) for x in v]
 _serialise_meta_value(v::Union{Real, AbstractString, Bool, Nothing}) = v
 _serialise_meta_value(v) = string(v)
 
@@ -88,6 +90,11 @@ function load_room(path::AbstractString)
             ks = Symbol(k)
             if ks === :mechanism && v isa AbstractDict
                 meta[ks] = _parse_mechanism(Dict(:mechanism => v))
+            elseif ks === :unmeasured_prebaseline && v isa AbstractVector
+                meta[ks] = Tuple{Symbol, Int}[
+                    (Symbol(item[1]), Int(item[2])) for item in v
+                    if item isa AbstractVector && length(item) == 2
+                ]
             elseif ks in (:temporal_support, :value_representation, :referent_id) && v isa AbstractString
                 sv = strip(v)
                 isempty(sv) || (meta[ks] = Symbol(sv))
@@ -538,6 +545,48 @@ function _is_temporal_state(state::DAGState)
                values(state.semantics.nodes))
 end
 
+function _workbench_active_panels(
+    state::DAGState;
+    panels = Function[],
+    horizon::Union{Nothing, Int} = nothing,
+    temporal::Union{Nothing, Bool} = nothing,
+    pre_unrolled::Bool = false,
+    horizon_builder::Union{Nothing, Function} = nothing,
+    data::Union{Nothing, DataFrames.DataFrame} = nothing,
+    initial_query = nothing,
+)
+    is_pre_unrolled = pre_unrolled || any(
+        n -> get(n.metadata, :pre_unrolled, false) === true,
+        values(state.semantics.nodes),
+    )
+
+    h = something(horizon, _unrolling_horizon(state), 3)
+    show_temporal = if is_pre_unrolled
+        false
+    else
+        temporal === nothing ? (horizon !== nothing || _is_temporal_state(state)) : temporal
+    end
+    show_data = data !== nothing
+    initial_open = show_temporal || show_data
+
+    if !isempty(panels)
+        return panels, initial_open
+    elseif is_pre_unrolled
+        pre_panels = Function[]
+        if horizon_builder !== nothing || !isempty(_unmeasured_prebaseline(state))
+            push!(pre_panels, _pre_unrolled_panel(;
+                initial_horizon = h,
+                horizon_builder = horizon_builder,
+                initial_query = initial_query === nothing ? _extract_unrolled_query(state) : initial_query,
+            ))
+        end
+        show_data && push!(pre_panels, data_panel(data))
+        return pre_panels, initial_open
+    else
+        return Function[workbench_drawer_panel(; horizon = h, data = data, initial_open = initial_open)], initial_open
+    end
+end
+
 function _workbench_dag_studio(
     state::DAGState;
     port::Int = 8090,
@@ -547,6 +596,7 @@ function _workbench_dag_studio(
     temporal::Union{Nothing, Bool} = nothing,
     pre_unrolled::Bool = false,
     horizon_builder::Union{Nothing, Function} = nothing,
+    initial_query = nothing,
     data::Union{Nothing, DataFrames.DataFrame} = nothing,
     share::Symbol = :none,
     token::Union{Nothing, Symbol, AbstractString} = :auto,
@@ -556,19 +606,11 @@ function _workbench_dag_studio(
     share in (:none, :local, :serve, :funnel) ||
         throw(ArgumentError("share must be :none, :local, :serve, or :funnel, got $(repr(share))."))
 
-    is_pre_unrolled = pre_unrolled || any(
-        n -> get(n.metadata, :pre_unrolled, false) === true,
-        values(state.semantics.nodes),
+    h = something(horizon, _unrolling_horizon(state), 3)
+    active_panels, initial_open = _workbench_active_panels(
+        state;
+        panels, horizon, temporal, pre_unrolled, horizon_builder, data, initial_query,
     )
-
-    h = something(horizon, 3)
-    show_temporal = if is_pre_unrolled
-        false
-    else
-        temporal === nothing ? (horizon !== nothing || _is_temporal_state(state)) : temporal
-    end
-    show_data = data !== nothing
-    initial_open = show_temporal || show_data
 
     if share !== :none
         if proxy_url !== nothing && share === :local
@@ -585,14 +627,6 @@ function _workbench_dag_studio(
             persist_path,
             title = title == "Causal DAG Studio" ? "Shared Causal Workbench" : title,
         )
-    end
-
-    active_panels = if !isempty(panels)
-        panels
-    elseif is_pre_unrolled
-        show_data ? Function[data_panel(; data = data)] : Function[]
-    else
-        Function[workbench_drawer_panel(; horizon = h, data = data, initial_open = initial_open)]
     end
 
     effective_title = (title == "Causal DAG Studio" && initial_open) ? "Causal Workbench" : title
@@ -623,6 +657,7 @@ function DAGMakie.dag_studio(
     outcome::Union{Nothing, Tuple{Symbol, Union{Nothing, Int}}, Symbol} = nothing,
     latent::AbstractVector = Any[],
     conditioning::AbstractVector = Any[],
+    horizon::Int = unrolling.T,
     horizon_builder::Union{Nothing, Function} = nothing,
     kwargs...,
 )
@@ -633,10 +668,18 @@ function DAGMakie.dag_studio(
         latent = latent,
         conditioning = conditioning,
     )
+    initial_query = (;
+        exposure = exposure,
+        outcome = outcome,
+        latent = collect(Any, latent),
+        conditioning = collect(Any, conditioning),
+    )
     return DAGMakie.dag_studio(
         state;
         pre_unrolled = true,
+        horizon = horizon,
         horizon_builder = horizon_builder,
+        initial_query = initial_query,
         kwargs...,
     )
 end

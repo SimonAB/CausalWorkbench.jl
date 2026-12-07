@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 0.2.0 - 2026-12-07
+
+### Added
+
+- **Exact-unrolled DAG mode (`from_temporal_unrolling`, `dag_studio(::TemporalUnrolling)`):**
+  opens pre-unrolled `CausalDynamics.TemporalUnrolling` graphs directly as
+  static `:dag` states without generic re-unrolling or fabricated simulation
+  mechanisms (#1).
+- **Pre-baseline surfacing & `horizon_builder` panel:** surfaces
+  `unmeasured_prebaseline` warnings in Studio (backward-compatible with
+  `CausalDynamics 0.7.1` and `0.8.0`) and wires `horizon_builder(h)` into a
+  dedicated pre-unrolled Bonito panel (`assets/pre_unrolled_panel.js`).
+
 ## 0.1.1 - 2026-12-06
 
 ### Changed

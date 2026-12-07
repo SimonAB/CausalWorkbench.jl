@@ -422,6 +422,87 @@ function workbench_drawer_panel(;
     end
 end
 
+function _pre_unrolled_payload(
+    state::DAGState,
+    horizon::Int,
+    has_horizon_builder::Bool;
+    error::Union{Nothing, String} = nothing,
+)
+    pre = _unmeasured_prebaseline(state)
+    pre_labels = [string(v, "[", t, "]") for (v, t) in pre]
+    return (;
+        horizon,
+        has_horizon_builder,
+        unmeasured_prebaseline = pre_labels,
+        error,
+    )
+end
+
+function _apply_horizon_builder!(
+    studio,
+    horizon_builder::Function,
+    h::Int;
+    initial_query = nothing,
+)
+    ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+    ext === nothing && throw(ArgumentError("Load Bonito before rebuilding a studio graph."))
+    return lock(studio.lock) do
+        new_state = _rebuild_unrolled_state(horizon_builder, h, studio.state; initial_query)
+        apply_command!(studio.state, ext.ImportGraph(new_state))
+        return ext.studio_snapshot(studio)
+    end
+end
+
+function _pre_unrolled_panel(;
+    initial_horizon::Int = 3,
+    horizon_builder::Union{Nothing, Function} = nothing,
+    initial_query = nothing,
+    horizon_obs::Observable{Int} = Observable(initial_horizon),
+)
+    initial_horizon >= 0 || throw(ArgumentError("initial_horizon must be non-negative, got $initial_horizon."))
+    script = Bonito.JSCode([Bonito.JSString(read(joinpath(WORKBENCH_ASSETS, "pre_unrolled_panel.js"), String))])
+    style = read(joinpath(WORKBENCH_ASSETS, "temporal_panel.css"), String)
+    return function (session, studio, commands, responses)
+        last_sem_rev = Ref(studio.state.semantic_revision)
+        payload = Observable(Bonito.JSON.json(
+            _pre_unrolled_payload(studio.state, horizon_obs[], horizon_builder !== nothing)
+        ))
+
+        if horizon_builder !== nothing
+            on(session, horizon_obs) do h
+                try
+                    snap = _apply_horizon_builder!(studio, horizon_builder, Int(h); initial_query)
+                    last_sem_rev[] = studio.state.semantic_revision
+                    payload[] = Bonito.JSON.json(_pre_unrolled_payload(studio.state, Int(h), true))
+                    responses[] = Bonito.JSON.json((; imported = true, snapshot = snap))
+                catch err
+                    err isa ArgumentError || rethrow()
+                    payload[] = Bonito.JSON.json(
+                        _pre_unrolled_payload(studio.state, Int(h), true; error = sprint(showerror, err))
+                    )
+                end
+            end
+        end
+
+        on(session, responses) do _
+            studio.state.semantic_revision == last_sem_rev[] && return
+            last_sem_rev[] = studio.state.semantic_revision
+            payload[] = Bonito.JSON.json(
+                _pre_unrolled_payload(studio.state, horizon_obs[], horizon_builder !== nothing)
+            )
+        end
+
+        host = DOM.div()
+        Bonito.onload(session, host, js"""
+            (element) => {
+                $(script)
+                mountPreUnrolledPanel(element, $(horizon_obs), $(payload));
+            }
+        """)
+        return DOM.div(DOM.style(style), host)
+    end
+end
+
 """
     causal_workbench(state::DAGState = DAGState(; graph_kind = :digraph);
         port = 8091, horizon = 3, data = nothing)

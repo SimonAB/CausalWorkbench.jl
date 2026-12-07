@@ -1783,4 +1783,171 @@ import Bonito
         @test !haskey(st.semantics.nodes[NodeID("Y[2]")].metadata, :mechanism)
         @test applicable(dag_studio, u)
     end
+
+    @testset "Pre-baseline surfacing & horizon_builder callback (issue #5)" begin
+        spec = TemporalDAGSpec(
+            nodes = [
+                TemporalNodeSpec(:A; temporal_support = FromOnsetSupport(0)),
+                TemporalNodeSpec(:X),
+                TemporalNodeSpec(:Y),
+            ],
+            edges = [LaggedEdge(:A, :Y, 0), LaggedEdge(:X, :Y, 1)],
+        )
+        u3 = unroll_temporal_dag(spec, 3)
+        st3 = from_temporal_unrolling(u3; exposure = :A, outcome = (:Y, 3), conditioning = [(:X, 1)])
+
+        # Compatible with both CausalDynamics 0.7.1 (no field) and 0.8.0 (empty vector)
+        @test CausalWorkbench._unmeasured_prebaseline(u3) == Tuple{Symbol, Int}[]
+        @test CausalWorkbench._unmeasured_prebaseline(st3) == Tuple{Symbol, Int}[]
+        @test !haskey(st3.semantics.nodes[NodeID("A")].metadata, :unmeasured_prebaseline)
+
+        # Panel selection for pre-unrolled states: no stationary workbench_drawer_panel fallback
+        panels_empty, _ = CausalWorkbench._workbench_active_panels(st3; pre_unrolled = true)
+        @test isempty(panels_empty)
+
+        builder_calls = Int[]
+        hb = h -> begin
+            push!(builder_calls, h)
+            unroll_temporal_dag(spec, h)
+        end
+        panels_hb, _ = CausalWorkbench._workbench_active_panels(
+            st3;
+            pre_unrolled = true,
+            horizon = 3,
+            horizon_builder = hb,
+        )
+        @test length(panels_hb) == 1
+
+        # Mount pre-unrolled panel in Bonito Session and drive horizon_obs
+        ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
+        session = Bonito.Session(Bonito.NoConnection(); asset_server = Bonito.NoServer())
+        commands, responses, studio = ext.studio_observables(session, st3)
+        h_obs = Bonito.Observable(3)
+        panel_fn = CausalWorkbench._pre_unrolled_panel(;
+            initial_horizon = 3,
+            horizon_builder = hb,
+            initial_query = (; exposure = :A, outcome = (:Y, 3), latent = Any[], conditioning = Any[(:X, 1)]),
+            horizon_obs = h_obs,
+        )
+        dom = panel_fn(session, studio, commands, responses)
+        @test dom !== nothing
+
+        delivered = String[]
+        Bonito.on(session, responses) do raw
+            push!(delivered, raw)
+        end
+
+        h_obs[] = 4
+        @test builder_calls == [4]
+        @test haskey(studio.state.semantics.nodes, NodeID("Y[4]"))
+        @test haskey(studio.state.semantics.nodes, NodeID("X[4]"))
+        @test studio.state.query.exposure == [NodeID("A")]
+        @test studio.state.query.outcome == [NodeID("Y[3]")]
+        @test NodeID("X[1]") in studio.state.query.conditioning
+        last_msg = Bonito.JSON.parse(delivered[end])
+        @test last_msg["imported"] == true
+        @test any(n -> n["id"] == "Y[4]", last_msg["snapshot"]["nodes"])
+
+        # Scrubbing below outcome time (h = 2) drops Y[3] cleanly, then scrubbing back to 3 restores it
+        h_obs[] = 2
+        @test !haskey(studio.state.semantics.nodes, NodeID("Y[3]"))
+        @test studio.state.query.outcome == NodeID[]
+        h_obs[] = 3
+        @test haskey(studio.state.semantics.nodes, NodeID("Y[3]"))
+        @test studio.state.query.outcome == [NodeID("Y[3]")]
+
+        # Invalid horizon_builder return type yields ArgumentError cleanly
+        @test_throws ArgumentError CausalWorkbench._apply_horizon_builder!(studio, _ -> :not_an_unrolling, 3)
+
+        close(session)
+        @test isempty(Bonito.Observables.listeners(commands))
+        @test isempty(Bonito.Observables.listeners(responses))
+        @test isempty(Bonito.Observables.listeners(h_obs))
+
+        # Pre-baseline metadata surfacing + room round-trip + panel warning (works on 0.7.1 & 0.8.0)
+        st_warn = deepcopy(st3)
+        apply_command!(st_warn, SetNodeMetadata(NodeID("A"), merge(
+            st_warn.semantics.nodes[NodeID("A")].metadata,
+            Dict(:unmeasured_prebaseline => Tuple{Symbol, Int}[(:X, 0)]),
+        )))
+        @test CausalWorkbench._unmeasured_prebaseline(st_warn) == [(:X, 0)]
+        warn_payload = CausalWorkbench._pre_unrolled_payload(st_warn, 3, false)
+        @test warn_payload.unmeasured_prebaseline == ["X[0]"]
+        @test !warn_payload.has_horizon_builder
+        panels_warn, _ = CausalWorkbench._workbench_active_panels(st_warn; pre_unrolled = true)
+        @test length(panels_warn) == 1
+
+        mktempdir() do tmpdir
+            rpath = joinpath(tmpdir, "prebaseline_room.json")
+            save_room(rpath, st_warn)
+            reloaded = load_room(rpath)
+            @test CausalWorkbench._unmeasured_prebaseline(reloaded) == [(:X, 0)]
+        end
+
+        function _free_port_5()
+            port, srv = Sockets.listenany(Sockets.localhost, 18120)
+            close(srv)
+            return Int(port)
+        end
+        p_hb = _free_port_5()
+        srv_hb = dag_studio(u3; port = p_hb, exposure = :A, outcome = (:Y, 3), horizon_builder = hb)
+        try
+            @test srv_hb isa Bonito.Server
+        finally
+            close(srv_hb)
+        end
+
+        if hasfield(CausalDynamics.TemporalUnrolling, :unmeasured_prebaseline)
+            spec_pre = TemporalDAGSpec(
+                nodes = [
+                    TemporalNodeSpec(:A; temporal_support = FromOnsetSupport(0)),
+                    TemporalNodeSpec(:X),
+                    TemporalNodeSpec(:Y),
+                ],
+                edges = [LaggedEdge(:X, :Y, 1)],
+                baseline_edges = [LaggedEdge(:Y, :X, 0)],
+                transition_edges = [LaggedEdge(:A, :Y, 0), LaggedEdge(:X, :Y, 0)],
+            )
+            u_pre = unroll_temporal_dag(spec_pre, 3; start_time = 1)
+            @test u_pre.unmeasured_prebaseline == [(:X, 0)]
+            st_pre = from_temporal_unrolling(u_pre; exposure = :A, outcome = (:Y, 3))
+            @test st_pre.semantics.nodes[NodeID("A")].metadata[:unmeasured_prebaseline] == [(:X, 0)]
+            @test CausalWorkbench._unmeasured_prebaseline(st_pre) == [(:X, 0)]
+
+            # Exact horizon_builder preserves baseline/transition exceptions rather than stationary template
+            pre_calls = Int[]
+            hb_pre = h -> begin
+                push!(pre_calls, h)
+                unroll_temporal_dag(spec_pre, h; start_time = 1)
+            end
+            sess_pre = Bonito.Session(Bonito.NoConnection(); asset_server = Bonito.NoServer())
+            cmds_pre, resps_pre, studio_pre = ext.studio_observables(sess_pre, st_pre)
+            h_pre = Bonito.Observable(3)
+            p_pre_fn = CausalWorkbench._pre_unrolled_panel(;
+                initial_horizon = 3,
+                horizon_builder = hb_pre,
+                initial_query = (; exposure = :A, outcome = (:Y, 3), latent = Any[], conditioning = Any[]),
+                horizon_obs = h_pre,
+            )
+            _ = p_pre_fn(sess_pre, studio_pre, cmds_pre, resps_pre)
+            h_pre[] = 4
+            @test pre_calls == [4]
+            edges4 = Set((e.src, e.dst) for e in studio_pre.state.semantics.edges)
+            @test (NodeID("Y[1]"), NodeID("X[1]")) in edges4
+            @test !((NodeID("X[1]"), NodeID("Y[1]")) in edges4)
+            @test !((NodeID("A"), NodeID("Y[1]")) in edges4)
+            @test (NodeID("A"), NodeID("Y[4]")) in edges4
+            @test (NodeID("X[3]"), NodeID("Y[4]")) in edges4
+            @test CausalWorkbench._unmeasured_prebaseline(studio_pre.state) == [(:X, 0)]
+            close(sess_pre)
+
+            p_srv_pre = _free_port_5()
+            srv_pre = dag_studio(u_pre; port = p_srv_pre, exposure = :A, outcome = (:Y, 3), horizon_builder = hb_pre)
+            try
+                @test srv_pre isa Bonito.Server
+            finally
+                close(srv_pre)
+            end
+        end
+    end
 end

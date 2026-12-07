@@ -17,6 +17,7 @@ enhancer hook so `dag_studio(...)` dispatches cleanly on what you pass:
 | `dag_studio()` | Static DAG Studio with a collapsed **Temporal unrolling & simulation** toggle right above **Graph code**. |
 | `dag_studio(state; temporal = true)` | Opens with the Temporal, Simulation, and Data/LMTP panels expanded. |
 | `dag_studio(spec::TemporalDAGSpec; horizon = 3)` | Converts a `CausalDynamics.TemporalDAGSpec` via `from_temporal_spec` and opens the full workbench. |
+| `dag_studio(u::TemporalUnrolling; horizon_builder = nothing)` | Opens an exact pre-unrolled `:dag` via `from_temporal_unrolling` without generic re-unrolling or fabricated mechanisms; surfaces `unmeasured_prebaseline` warnings and invokes `horizon_builder(h)` when supplied. |
 | `dag_studio(state, df::DataFrame)` | Opens with data falsification and certificate-gated `CausalTargeted.jl` LMTP estimation bound to `df`. |
 | `dag_studio(state; share = :funnel)` | Starts a live multi-editor room behind Tailscale Funnel with an auto-generated `?token=` URL. |
 

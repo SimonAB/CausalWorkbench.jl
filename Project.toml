@@ -1,7 +1,7 @@
 name = "CausalWorkbench"
 uuid = "b7c4f912-3d8a-4e2f-9a61-5c2e8f1d4b07"
 license = "MIT"
-version = "0.1.1"
+version = "0.2.0"
 authors = ["Simon A. Babayan <simon.babayan@glasgow.ac.uk>"]
 
 [deps]

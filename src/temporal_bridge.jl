@@ -148,13 +148,88 @@ function from_temporal_spec(spec::CausalDynamics.TemporalDAGSpec)
     return state
 end
 
+function _unmeasured_prebaseline(unrolling::CausalDynamics.TemporalUnrolling)
+    raw = hasproperty(unrolling, :unmeasured_prebaseline) ? unrolling.unmeasured_prebaseline : Tuple{Symbol, Int}[]
+    return Tuple{Symbol, Int}[(Symbol(v), Int(t)) for (v, t) in raw]
+end
+
+function _unmeasured_prebaseline(state::DAGState)
+    entries = Set{Tuple{Symbol, Int}}()
+    for nd in values(state.semantics.nodes)
+        raw = get(nd.metadata, :unmeasured_prebaseline, nothing)
+        raw === nothing && continue
+        if raw isa AbstractVector
+            for item in raw
+                if (item isa Tuple || item isa AbstractVector) && length(item) == 2
+                    push!(entries, (Symbol(item[1]), Int(item[2])))
+                end
+            end
+        end
+    end
+    return sort!(collect(entries); by = x -> (x[2], String(x[1])))
+end
+
+function _unrolling_horizon(state::DAGState)
+    for nd in values(state.semantics.nodes)
+        h = get(nd.metadata, :unrolling_horizon, nothing)
+        h isa Integer && !(h isa Bool) && return Int(h)
+    end
+    return nothing
+end
+
+function _extract_unrolled_query(state::DAGState)
+    function _spec_of(id::NodeID)
+        nd = get(state.semantics.nodes, id, nothing)
+        nd === nothing && return nothing
+        var = get(nd.metadata, :temporal_variable, nothing)
+        var === nothing && return nothing
+        t = get(nd.metadata, :temporal_time, nothing)
+        return t === nothing ? Symbol(var) : (Symbol(var), Int(t))
+    end
+    exp = isempty(state.query.exposure) ? nothing : _spec_of(first(state.query.exposure))
+    out = isempty(state.query.outcome) ? nothing : _spec_of(first(state.query.outcome))
+    lat = Any[s for s in (_spec_of(id) for id in state.query.latent) if s !== nothing]
+    cond = Any[s for s in (_spec_of(id) for id in state.query.conditioning) if s !== nothing]
+    return (; exposure = exp, outcome = out, latent = lat, conditioning = cond)
+end
+
+function _rebuild_unrolled_state(
+    horizon_builder::Function,
+    h::Int,
+    current_state::DAGState;
+    initial_query = nothing,
+)
+    u_new = horizon_builder(h)
+    u_new isa CausalDynamics.TemporalUnrolling || throw(ArgumentError(
+        "horizon_builder($h) must return a CausalDynamics.TemporalUnrolling, got $(typeof(u_new)).",
+    ))
+    q = _extract_unrolled_query(current_state)
+    exp_spec = q.exposure !== nothing ? q.exposure : (initial_query === nothing ? nothing : initial_query.exposure)
+    out_spec = q.outcome !== nothing ? q.outcome : (initial_query === nothing ? nothing : initial_query.outcome)
+    lat_specs = !isempty(q.latent) ? q.latent : (initial_query === nothing ? Any[] : initial_query.latent)
+    cond_specs = !isempty(q.conditioning) ? q.conditioning : (initial_query === nothing ? Any[] : initial_query.conditioning)
+
+    _in_unrolling(v::Tuple{Symbol, Union{Nothing, Int}}) = haskey(u_new.node_index, v)
+    _in_unrolling(v::Symbol) = haskey(u_new.node_index, (v, nothing))
+    _in_unrolling(::Nothing) = false
+
+    return from_temporal_unrolling(
+        u_new;
+        exposure = _in_unrolling(exp_spec) ? exp_spec : nothing,
+        outcome = _in_unrolling(out_spec) ? out_spec : nothing,
+        latent = Any[v for v in lat_specs if _in_unrolling(v)],
+        conditioning = Any[v for v in cond_specs if _in_unrolling(v)],
+    )
+end
+
 """
     from_temporal_unrolling(unrolling::CausalDynamics.TemporalUnrolling;
         exposure=nothing, outcome=nothing, latent=Symbol[], conditioning=Symbol[]) -> DAGState
 
 Convert an exact pre-unrolled `CausalDynamics.TemporalUnrolling` into a static
 `:dag` `DAGState`, preserving exact node/edge identity, single-node attributes,
-baseline exceptions, and query mappings without fabricating executable
+baseline exceptions, `unmeasured_prebaseline` warnings (when available in
+`CausalDynamics >= 0.8.0`), and query mappings without fabricating executable
 mechanisms or re-unrolling from a stationary lag template.
 """
 function from_temporal_unrolling(
@@ -168,6 +243,7 @@ function from_temporal_unrolling(
     spec_by_name = Dict(nd.name => nd for nd in unrolling.spec.nodes)
     var_order = Dict(nd.name => i for (i, nd) in enumerate(unrolling.spec.nodes))
     idx_to_id = Vector{NodeID}(undef, length(unrolling.index_node))
+    prebaseline = _unmeasured_prebaseline(unrolling)
 
     latent_set = Set(latent)
     cond_set = Set(conditioning)
@@ -181,9 +257,11 @@ function from_temporal_unrolling(
         nd = get(spec_by_name, var, nothing)
         meta = Dict{Symbol, Any}(
             :pre_unrolled => true,
+            :unrolling_horizon => unrolling.T,
             :temporal_variable => var,
             :temporal_time => t,
         )
+        !isempty(prebaseline) && (meta[:unmeasured_prebaseline] = copy(prebaseline))
         if nd !== nothing
             meta[:value_representation] = nd.value_representation
             if nd.temporal_support isa CausalDynamics.PointwiseSupport
