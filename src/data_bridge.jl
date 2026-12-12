@@ -142,15 +142,15 @@ function implied_independences(state::DAGState)
                    Graphs.inneighbors(graph, x))
                 continue
             end
-            anc_xy = CausalInference.ancestors(graph, Set([x, y]))
+            anc_xy = union(Set([x, y]), CausalDynamics.get_ancestors(graph, Set([x, y])))
             z_star = setdiff(intersect(anc_xy, observed_set), Set([x, y]))
-            CausalInference.dsep(graph, x, y, z_star) || continue
+            CausalDynamics.d_separated(graph, x, y, z_star) || continue
 
             # Greedily prune z_star to inclusion-minimal
             pruned = copy(z_star)
             for v in sort!(collect(z_star); rev = true)
                 cand = setdiff(pruned, (v,))
-                if CausalInference.dsep(graph, x, y, cand)
+                if CausalDynamics.d_separated(graph, x, y, cand)
                     delete!(pruned, v)
                 end
             end

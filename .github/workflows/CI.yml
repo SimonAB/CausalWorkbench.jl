@@ -36,9 +36,6 @@ jobs:
           - version: '1.13'
             os: ubuntu-latest
             coverage: true
-          - version: '1.12'
-            os: ubuntu-latest
-            coverage: false
           - version: '1.13'
             os: macos-latest
             coverage: false
@@ -59,7 +56,7 @@ jobs:
             try
               Pkg.develop(PackageSpec(path=pkg_path))
             catch
-              @info "Falling back to SimonAB/CausalDynamics.jl main for DAGMakie 0.2 compat"
+              @info "Falling back to SimonAB package tips for current internal APIs"
               Pkg.develop([
                 PackageSpec(url="https://github.com/SimonAB/CausalDynamics.jl.git"),
                 PackageSpec(url="https://github.com/SimonAB/CausalTargeted.jl.git"),

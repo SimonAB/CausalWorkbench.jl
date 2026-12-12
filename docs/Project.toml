@@ -13,9 +13,9 @@ CausalTargeted = {rev = "main", url = "https://github.com/SimonAB/CausalTargeted
 DAGMakie = {rev = "main", url = "https://github.com/SimonAB/DAGMakie.jl.git"}
 
 [compat]
-CausalDynamics = "0.7, 0.8"
-CausalTargeted = "0.6, 0.9"
+CausalDynamics = "0.9"
+CausalTargeted = "0.9"
 DAGMakie = "0.4.7"
 Documenter = "1"
 Graphs = "1"
-julia = "1.12, 1.13"
+julia = "1.13"

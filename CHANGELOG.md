@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 0.2.1 - 2026-12-12
+
 ### Changed
 
-- Allow CausalDynamics 0.8 and CausalTargeted 0.9; resolve documentation companions from their main branches and declare the Graphs dependency used by the temporal tutorial.
+- Require Julia 1.13+, CausalDynamics 0.9, and CausalTargeted 0.9.
+- Derive implied independences with CausalDynamics `d_separated` /
+  `get_ancestors` rather than CausalInference primitives.
 
 ## 0.2.0 - 2026-12-07
 
