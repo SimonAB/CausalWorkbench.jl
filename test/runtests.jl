@@ -11,6 +11,8 @@ using Sockets
 import Bonito
 
 @testset "CausalWorkbench.jl" begin
+    include("test_observation_bridge.jl")
+    include("test_observation_panel.jl")
     # Classic treatment-confounder feedback: A_t -> L_{t+1}, L_t -> A_t, L_t -> Y_t, A_t -> Y_{t+1}
     state = DAGState(; graph_kind = :digraph)
     apply_command!(state, AddNode(NodeID("G"), "Genotype"; position = (0.0, 3.0),

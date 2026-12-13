@@ -1,0 +1,154 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT. Open in a browser or run Chromium with --headless --dump-dom. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Observation panel browser checks</title>
+<link rel="stylesheet" href="../assets/temporal_panel.css">
+<div id="host" style="width: min(300px, 100%)"></div>
+<pre id="checks">Running browser checks…</pre>
+<script src="../assets/observation_panel.js"></script>
+<script>
+async function testPanel() {
+    const host = document.getElementById("host");
+    const get = selector => host.querySelector(selector);
+    const all = selector => Array.from(host.querySelectorAll(selector));
+    const assert = (condition, message) => {
+        if (!condition) throw new Error(message);
+    };
+    const byLabel = title => all("label")
+        .filter(label => label.firstElementChild.textContent === title)
+        .map(label => label.lastElementChild);
+    const change = (control, value) => {
+        control.value = value;
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const request = {
+        notify(raw) {
+            request.value = JSON.parse(raw);
+            wake?.();
+        },
+    };
+    let wake;
+    const nodes = [{ id: "ref", label: "Reference outcome" }, { id: "device", label: "Instrument" }];
+    const columns = ["id", "y0", "y1", "y2", "x1", "f0", "f1", "f2", "r1"];
+    let publish;
+    const initial = { seq: 0, nodes, columns: [], result: null, error: null };
+    mountObservationPanel(host, request, {
+        value: JSON.stringify(initial),
+        on(fn) { publish = payload => fn(JSON.stringify({ ...initial, ...payload })); },
+    });
+    const source = "id,y0,y1,y2,x1,f0,f1,f2,r1\n001,0,NA,1,42,0.2,0.3,0.6,0";
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([source], "cohort.csv", { type: "text/csv" }));
+    const file = get("input[type=file]");
+    file.files = transfer.files;
+    const loaded = new Promise(resolve => { wake = resolve; });
+    file.dispatchEvent(new Event("change"));
+    await loaded;
+    wake = null;
+    assert(request.value.op === "load" && request.value.csv === source, "Send original CSV unchanged");
+    assert(get("form").hidden, "Hide mapping while the replacement loads");
+    publish({ seq: request.value.seq, columns, notice: "The installed CausalTargeted version lacks longitudinal estimation." });
+    assert(!get("form").hidden, "Reveal mapping on successful load");
+    assert(host.textContent.includes("lacks longitudinal estimation"), "Render the installed-dependency notice");
+
+    const click = title => all("button").find(button => button.textContent === title).click();
+    click("Add visit");
+    click("Add visit");
+    click("Add visit");
+    assert(document.activeElement === byLabel("Model time")[3], "Focus a new visit's time");
+    all("fieldset button").at(-1).click();
+    change(byLabel("Subject ID column")[0], "id");
+    [0, 1, 2].forEach(index => {
+        change(byLabel("Outcome graph node")[index], "ref");
+        change(byLabel("Recorded outcome column")[index], "y" + index);
+        change(byLabel("Prediction column")[index], "f" + index);
+    });
+    byLabel("Observed by design")[0].click();
+    change(byLabel("Auxiliary graph node")[1], "device");
+    change(byLabel("Auxiliary measurement column")[1], "x1");
+    change(byLabel("Recording indicator column")[1], "r1");
+    change(byLabel("Model time")[2], "1");
+    click("Validate mapping");
+    assert(request.value.op === "load", "Prevent duplicate model times");
+    assert(get("[role=status]").textContent.includes("increasing"), "Explain invalid model times");
+    change(byLabel("Model time")[2], "2");
+    click("Validate mapping");
+    const { seq, mappings } = request.value;
+    assert(request.value.op === "bind" && request.value.id === "id", "Bind only the explicit ID and mapping");
+    assert(JSON.stringify(mappings[1]) === JSON.stringify({
+        time: 1, outcome_node: "ref", outcome: "y1", auxiliary_node: "device",
+        auxiliary: "x1", prediction: "f1", indicator: "r1", structural: false,
+    }), "Send all visit roles");
+    assert(mappings[0].structural && mappings[2].time === 2, "Send observation by design and ordered times");
+    const subjects = [
+        {
+            id: "001",
+            visits: [
+                { status: "structural", record: 0, indicator: 1, prediction: 0.2 },
+                { status: "missing", record: null, indicator: 0, auxiliary: 42, prediction: 0.3 },
+                { status: "observed", returned: true, record: 1, indicator: 1, prediction: 0.6 },
+            ],
+        },
+        {
+            id: "<b>second</b>",
+            visits: [
+                { status: "structural", record: 1, indicator: 1, prediction: 0.3 },
+                { status: "observed", record: 1, indicator: 1, auxiliary: 32, prediction: 0.4 },
+                { status: "observed", record: 0, indicator: 1, prediction: 0.5 },
+            ],
+        },
+    ];
+    const result = { subjects, times: [0, 1, 2] };
+    publish({ seq, columns, result });
+    assert(get("tbody").children.length === subjects.length, "Render every subject");
+    assert(get(".cw-observation-missing").textContent === "Missing reference result", "Explain a missing result");
+    assert(get(".cw-observation-structural").textContent === "Observed by design", "Mark a structural visit");
+    assert(get(".cw-observation-observed small").textContent === "Recording resumed", "Mark return after a missed result");
+    assert(get("math").hasAttribute("aria-label"), "Give mathematical notation a spoken label");
+    const first = get("tbody button");
+    first.click();
+    assert(first.getAttribute("aria-pressed") === "true", "Mark the inspected subject");
+    const measurements = all(".cw-observation-details thead math");
+    assert(measurements.length === 4, "Show a mathematical label for each measurement");
+    assert(measurements[3].querySelector("msub > mover").textContent === "Y^", "Put the prediction hat on Y");
+    assert(measurements[3].querySelector("msub > mi").textContent === "it", "Give the prediction a subject and visit subscript");
+    assert(all(".cw-observation-details tbody tr")[0].children[1].textContent === "0", "Keep zero outcomes");
+    assert(all(".cw-observation-details tbody tr")[1].textContent.includes("Missing0420.3"), "Keep measurements at missed visits");
+    assert(get("tbody button b") === null, "Render identifiers as text");
+    const scroller = get(".cw-observation-table");
+    assert(scroller.scrollWidth > scroller.clientWidth && scroller.clientWidth <= host.clientWidth, "Scroll the matrix inside the narrow panel");
+    host.style.width = "min(900px, 100%)";
+    assert(scroller.clientWidth === scroller.scrollWidth, "Fit the matrix inside a wide panel");
+
+    change(byLabel("Recording indicator column")[1], "");
+    assert(!get("table"), "Clear stale records when the mapping changes");
+    click("Validate mapping");
+    const obsolete = request.value.seq;
+    change(byLabel("Recording indicator column")[1], "r1");
+    publish({ seq: obsolete, columns, result });
+    assert(!get("table"), "Ignore validation completed against an earlier mapping");
+    click("Validate mapping");
+    publish({ seq: request.value.seq, columns, error: "Recording indicator disagrees at t = 1." });
+    assert(get("[role=status]").textContent.includes("disagrees"), "Report binding validation errors");
+    assert(!get("form").hidden && !get("table"), "Keep the mapping editable after a binding error");
+
+    click("Validate mapping");
+    const beforeGraphEdit = request.value.seq;
+    publish({ seq: 0, columns, nodes: [nodes[1]] });
+    publish({ seq: beforeGraphEdit, columns, result });
+    assert(!get("table") && byLabel("Outcome graph node")[0].selectedOptions[0].textContent.includes("unavailable"), "Invalidate old graph results and expose the removed graph node");
+    click("Clear records");
+    publish({ seq: request.value.seq });
+    assert(request.value.op === "clear" && get("form").hidden && file.value === "", "Clear the upload and its view");
+}
+const report = document.getElementById("checks");
+testPanel().then(() => {
+    report.textContent = "PASS";
+    report.dataset.result = "pass";
+}).catch(error => {
+    report.textContent = error.stack;
+    report.dataset.result = "fail";
+});
+</script>
+</html>

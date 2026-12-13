@@ -205,6 +205,86 @@
 .cw-pill-inv { background: #e2e8f0; color: #475569; }
 .cw-pill-chg { background: #dbeafe; color: #1e40af; }
 
+.cw-observation-panel { margin-top: 1rem; min-width: 0; }
+.cw-observation-panel [hidden] { display: none; }
+.cw-observation-panel .cw-subtitle + .cw-subtitle { margin-top: .4rem; }
+.cw-observation-form h4 { margin: 0 0 .5rem; font-size: .95rem; }
+.cw-observation-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .45rem .65rem;
+    align-items: end;
+}
+.cw-observation-field {
+    display: grid;
+    gap: .2rem;
+    min-width: 0;
+    font-size: .84rem;
+    font-weight: 500;
+}
+.cw-observation-field :is(input[type=file], select) { max-width: 100%; }
+.cw-observation-field input[type=number] { box-sizing: border-box; width: 100%; }
+.cw-observation-field:has(input[type=checkbox]) {
+    display: inline-flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    margin: .55rem .65rem .15rem 0;
+}
+.cw-observation-visits { display: grid; gap: .5rem; margin: .55rem 0; }
+.cw-observation-visits fieldset {
+    min-width: 0;
+    margin: 0;
+    border: 1px solid #d5dde5;
+    border-radius: .35rem;
+}
+.cw-observation-visits legend { font-size: .85rem; font-weight: 600; }
+.cw-observation-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: .4rem .6rem;
+}
+.cw-observation-results { margin: .65rem 0; }
+.cw-observation-table {
+    max-height: 21rem;
+    max-width: 100%;
+    overflow: auto;
+    margin-top: .4rem;
+    border: 1px solid #d5dde5;
+    border-radius: .35rem;
+}
+.cw-observation-table table { width: 100%; border-spacing: 0; font-size: .82rem; }
+.cw-observation-table caption {
+    text-align: left;
+    font-weight: 600;
+    padding: .45rem .55rem .25rem;
+}
+.cw-observation-table :is(th, td) {
+    padding: .4rem .55rem;
+    border-bottom: 1px solid #d5dde5;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    min-width: 5.5rem;
+}
+.cw-observation-table tbody tr:last-child > * { border-bottom: none; }
+.cw-observation-table thead th {
+    position: sticky;
+    top: 0;
+    background: #f8fafc;
+    color: #1f3a52;
+}
+.cw-observation-table small { display: block; font-weight: 600; }
+.cw-observation-missing { background: #fff7ed; color: #873710; }
+.cw-observation-structural { background: #edf3fb; }
+.cw-observation-table button {
+    max-width: 100%;
+    text-align: left;
+}
+.cw-observation-table button[aria-pressed=true] {
+    background: #ddeaf6;
+    border-color: #356183;
+}
+
 /* Collapsible Temporal Workbench drawer & lag/cycle nudge */
 .dag-workbench-layout.cw-collapsed {
     grid-template-columns: minmax(0, 1fr);

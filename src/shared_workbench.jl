@@ -580,7 +580,7 @@ function _workbench_active_panels(
                 initial_query = initial_query === nothing ? _extract_unrolled_query(state) : initial_query,
             ))
         end
-        show_data && push!(pre_panels, data_panel(data))
+        show_data && push!(pre_panels, data_panel(data), _observation_panel(data; standalone = true))
         return pre_panels, initial_open
     else
         return Function[workbench_drawer_panel(; horizon = h, data = data, initial_open = initial_open)], initial_open
@@ -602,6 +602,8 @@ function _workbench_dag_studio(
     token::Union{Nothing, Symbol, AbstractString} = :auto,
     persist_path::Union{Nothing, AbstractString} = nothing,
     proxy_url::Union{Nothing, AbstractString} = nothing,
+    observation = nothing,
+    observation_monochrome::Bool = false,
 )
     share in (:none, :local, :serve, :funnel) ||
         throw(ArgumentError("share must be :none, :local, :serve, or :funnel, got $(repr(share))."))
@@ -613,6 +615,7 @@ function _workbench_dag_studio(
     )
 
     if share !== :none
+        isnothing(observation) || throw(ArgumentError("Observation overlays are local to one participant view. Open Studio with share = :none."))
         if proxy_url !== nothing && share === :local
             room = SharedWorkbenchRoom(state; data, persist_path, token = token === :auto ? nothing : token)
             return shared_workbench(room; port, horizon = h, proxy_url, title)
@@ -630,7 +633,9 @@ function _workbench_dag_studio(
     end
 
     effective_title = (title == "Causal DAG Studio" && initial_open) ? "Causal Workbench" : title
-    return DAGMakie._dag_studio(Val(:bonito), state, port; panels = active_panels, title = effective_title)
+    # Older DAGMakie versions accept the original keywords only.
+    overlay = isnothing(observation) ? (;) : (; observation, observation_monochrome)
+    return DAGMakie._dag_studio(Val(:bonito), state, port; panels = active_panels, title = effective_title, overlay...)
 end
 
 # Multiple-dispatch extensions on DAGMakie.dag_studio (zero piracy: dispatches on

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 
-function _parse_csv_text(raw::AbstractString)
+function _parse_csv_text(raw::AbstractString; text_column = nothing, min_rows = 4)
     lines = filter(l -> !isempty(strip(l)), split(replace(raw, "\r\n" => "\n"), '\n'))
-    length(lines) >= 5 || throw(ArgumentError("CSV must contain a header row and at least 4 data rows."))
+    length(lines) > min_rows || throw(ArgumentError("CSV must contain a header row and at least $min_rows data rows."))
     headers = [Symbol(strip(h)) for h in split(lines[1], ',')]
     allunique(headers) || throw(ArgumentError("CSV header columns must be unique."))
     ncols = length(headers)
@@ -14,6 +14,8 @@ function _parse_csv_text(raw::AbstractString)
             tok = strip(fields[c])
             if isempty(tok) || lowercase(tok) in ("na", "missing", "null")
                 cols[c][r] = missing
+            elseif headers[c] == text_column
+                cols[c][r] = String(tok)
             else
                 v = tryparse(Float64, tok)
                 cols[c][r] = v === nothing ? tok : v

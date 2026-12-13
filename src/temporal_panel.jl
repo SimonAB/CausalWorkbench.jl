@@ -204,7 +204,7 @@ end
     workbench_drawer_panel(; horizon = 3, data = nothing, initial_open = false, room = nothing)
 
 Return a `DAGMakie` studio side-panel constructor that wraps the Temporal
-Unrolling, Executable Simulation, and Data/LMTP panels in a live-toggleable
+Unrolling, Executable Simulation, Data/LMTP and local Observation & Measurement panels in a live-toggleable
 drawer:
 
 - Starts collapsed (`initial_open = false`) for static DAG sessions so the
@@ -228,6 +228,8 @@ function workbench_drawer_panel(;
     t_panel = temporal_panel(horizon)
     s_panel = simulation_panel(horizon)
     d_panel = data_panel(data)
+    # Participant records stay in the local session, outside room synchronisation.
+    observation = isnothing(room) ? _observation_panel(data) : nothing
     drawer_script = Bonito.JSCode([Bonito.JSString(read(joinpath(WORKBENCH_ASSETS, "workbench_drawer.js"), String))])
     drawer_style = read(joinpath(WORKBENCH_ASSETS, "temporal_panel.css"), String)
 
@@ -396,6 +398,7 @@ function workbench_drawer_panel(;
             t_panel(session, studio, commands, responses),
             s_panel(session, studio, commands, responses),
             d_panel(session, studio, commands, responses),
+            (isnothing(observation) ? () : (observation(session, studio, commands, responses),))...,
         )
         body = if initial_open
             DOM.div(body_children...; class = "cw-drawer-body")

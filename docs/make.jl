@@ -16,6 +16,7 @@ makedocs(
     pages = [
         "Home" => "index.md",
         "Tutorial" => "tutorial-temporal.md",
+        "Intermittent observations" => "observations.md",
         "User Guide" => "guide.md",
         "Self-Hosted Rooms & Tailscale" => "shared_rooms.md",
         "Case Studies" => "showcases.md",

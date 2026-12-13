@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Inspect intermittent records in the local Observation & Measurement panel and bind wide subject tables with `bind_observations`.
+
 ## 0.2.1 - 2026-12-12
 
 ### Changed

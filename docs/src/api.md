@@ -42,6 +42,12 @@ simulate_workbench
 workbench_simulation_payload
 ```
 
+## Intermittent observations
+
+```@docs
+bind_observations
+```
+
 ## Data falsification & certificate-gated estimation
 
 ```@docs

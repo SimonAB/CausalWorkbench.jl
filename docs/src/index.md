@@ -27,6 +27,7 @@ The workbench provides:
   (`NodeMechanism`), hard `do(·)` and LMTP shift interventions
   (`ExecutableIntervention`), non-descendant invariance, and Tufte
   small-multiple sparklines.
+- **[Observation & Measurement](observations.md)** shows which animals return after a missed test and checks recording indicators against the reference results.
 - **Data Falsification & Certificate-Gated Estimation**: strict `Missing`
   refusal, QR partial-correlation Fisher-``z`` testable-implication tests with
   BH-FDR adjustment, and certificate-gated `CausalTargeted.jl` LMTP estimation.
