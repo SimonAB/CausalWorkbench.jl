@@ -1,7 +1,7 @@
 name = "CausalWorkbench"
 uuid = "b7c4f912-3d8a-4e2f-9a61-5c2e8f1d4b07"
 license = "MIT"
-version = "0.2.1"
+version = "0.2.2"
 authors = ["Simon A. Babayan <simon.babayan@glasgow.ac.uk>"]
 
 [deps]
@@ -22,7 +22,7 @@ Bonito = "4, 5"
 CausalDynamics = "0.9"
 CausalInference = "0.19.4"
 CausalTargeted = "0.9"
-DAGMakie = "0.4.7"
+DAGMakie = "0.4.10"
 DataFrames = "1"
 Graphs = "1"
 LinearAlgebra = "1"

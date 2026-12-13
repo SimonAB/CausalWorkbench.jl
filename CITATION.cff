@@ -6,7 +6,7 @@ authors:
   orcid: "https://orcid.org/0000-0002-4949-1117"
 title: "CausalWorkbench.jl"
 doi: 10.5281/zenodo.24897293
-version: 0.2.0
-date-released: 2026-12-06
+version: 0.2.2
+date-released: 2026-12-13
 url: "https://github.com/SimonAB/CausalWorkbench.jl"
 license: MIT

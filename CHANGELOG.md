@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 0.2.2 - 2026-12-13
+
 ### Added
 
 - Compare WOV and VA-PPI estimates, inspect subject influence and recording support, and export reproducible Julia analyses. DR-VA-PPI requires explicit opt-in.
