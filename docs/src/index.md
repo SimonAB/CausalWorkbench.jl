@@ -27,7 +27,7 @@ The workbench provides:
   (`NodeMechanism`), hard `do(·)` and LMTP shift interventions
   (`ExecutableIntervention`), non-descendant invariance, and Tufte
   small-multiple sparklines.
-- **[Observation & Measurement](observations.md)** shows which animals return after a missed test and checks recording indicators against the reference results.
+- **[Observation & Measurement](observations.md)** links a selected animal to the graph, compares descriptive VA-PPI estimates and shows how each record contributes.
 - **Data Falsification & Certificate-Gated Estimation**: strict `Missing`
   refusal, QR partial-correlation Fisher-``z`` testable-implication tests with
   BH-FDR adjustment, and certificate-gated `CausalTargeted.jl` LMTP estimation.

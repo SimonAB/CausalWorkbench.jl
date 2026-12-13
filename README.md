@@ -20,6 +20,12 @@ Interactive causal modelling workbench for [*Causal Dynamics of Complex Systems*
   supporting observational baselines, hard `do(X_t = v)` interventions, and
   LMTP additive shifts (`X_t + δ`), rendered as per-variable Tufte sparklines
   with strict non-descendant invariance badges and unit-level counterfactuals.
+- **[Observation & Measurement](docs/src/observations.md)** links intermittent
+  records to the graph, compares WOV and VA-PPI fits and shows subject-level
+  influence, recording probabilities and support. Use `bind_observations`,
+  `observation_payload` and `to_observation_julia_code` for the Julia workflow.
+  Descriptive estimation requires CausalTargeted 0.9.2 or later. DR-VA-PPI is
+  experimental and requires explicit opt-in.
 - **Data falsification & certified LMTP estimation (`bind_data_columns`,
   `implied_independences`, `test_implications`, `estimate_from_workbench`,
   `data_panel`):** CSV upload or `data = df` binding (refusing silent

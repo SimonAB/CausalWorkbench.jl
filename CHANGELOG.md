@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Compare WOV and VA-PPI estimates, inspect subject influence and recording support, and export reproducible Julia analyses. DR-VA-PPI requires explicit opt-in.
 - Inspect intermittent records in the local Observation & Measurement panel and bind wide subject tables with `bind_observations`.
 
 ## 0.2.1 - 2026-12-12

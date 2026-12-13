@@ -91,3 +91,100 @@ columns and the recording indicators. It neither fits an estimator nor
 establishes sequential missingness at random, positivity in the population
 or the absence of prediction leakage. See
 [Li, Chen and Wu (2026), §§2–4](https://arxiv.org/html/2612.15781v1).
+
+### Compare estimates and inspect contributions
+
+For a larger example, consider 120 animals tested at baseline and sampled
+again at time 1. The regular pattern below makes the counts easy to verify.
+The probabilities are illustrative. This example checks the calculation and
+does not establish the validity of the sampling design.
+
+```@example records
+i = 1:120
+x = sin.(i)
+tested = i .% 3 .!= 0
+df = DataFrame(animal = i, y0 = Int.(isodd.(i)),
+    y1 = ifelse.(tested, Int.(x .> 0.3), missing),
+    x1 = x, score0 = fill(0.5, length(i)), score1 = (x .+ 1) ./ 2,
+    p0 = ones(length(i)), p1 = fill(2/3, length(i)))
+node_map = Dict(
+    (NodeID("record"), 0) => :y0, (NodeID("record"), 1) => :y1,
+    (NodeID("instrument"), 1) => :x1,
+    (NodeID("analysis:prediction"), 0) => :score0,
+    (NodeID("analysis:prediction"), 1) => :score1)
+design = LongitudinalPPISpec(; outcomes = [:y0, :y1],
+    predictions = [:score0, :score1], structurally_observed = [1],
+    observation = KnownObservation([:p0, :p1]), provenance = :synthetic)
+study = bind_observations(df, design; id = :animal, node_map)
+comparison = observation_payload(study; method = :va_ppi_f)
+@assert comparison.error === nothing
+@assert comparison.result.diagnostics.support[2].contributing == 80
+[(name, fit.result.estimate[2], fit.result.se[2])
+ for (name, fit) in pairs(comparison.comparisons)]
+```
+
+Run `causal_workbench(state; data = df)` locally and map these columns in
+**Observation & Measurement**. Select the mean at time 1 and choose `p1` as
+the known follow-up probability. Compare the estimates and select animal 3.
+Its test is missing. Which equations can still use its instrument reading?
+
+```@example records
+e = comparison.eligibility
+(; recorded = e.observed[3, 2], filtered = only(e.filtered).reference[3, 2],
+   exact_missing = only(e.missing_exact).reference[3, 2],
+   influence = comparison.result.ic[3, 2])
+```
+
+**WOV** weights recorded results. **VA-PPI-F** compares the weighted prediction
+equation among recorded subjects with the equation among all subjects at this
+visit. **VA-PPI-M** uses the weighted missing group as its reference. For
+pairs, inspect each mask separately. The matrix marks which measurements are
+available. The subject's influence describes the fitted estimate's sensitivity
+to that subject's weight. It is neither an imputed result nor a causal effect.
+See [Li, Chen and Wu, §3 and Corollary 1](https://arxiv.org/html/2612.15781v1).
+
+The complete-case benchmark restricts the analysis to subjects recorded at
+all target visits. For a change it uses the two endpoints. Naive substitution
+fills missing results with predictions in a temporary table. These are point
+comparisons. To estimate a change, use `VisitMeanChange(1, 2)` so that the
+joint fit accounts for covariance. For the probability of acquisition, the
+drawer reports eligibility only. An initially positive animal lies outside
+the denominator even if both reference results are present.
+
+### Read the diagnostics
+
+- **Declared assumptions** include independent subjects, sequential missingness
+  at random for the entire outcome trajectory and positivity. For fitted
+  recording probabilities, use only information available before the
+  recording decision. An empty history gives an intercept-only logistic fit.
+- **Checks on these records** include contributing counts, maximum weights,
+  effective sample sizes and contrast rank. A constant score adds no information.
+  A zero-rank contrast can leave the WOV estimate and uncertainty intact.
+  An unsupported reference equation can instead prevent a fit. Inspect the
+  relevant visit set before simplifying its model.
+- **Unresolved questions** include prediction leakage and dependence on an
+  unrecorded outcome. Good numerical support cannot establish the recording
+  assumptions.
+
+To reproduce the fitted result, evaluate the following source in a session
+with `df` available. Code generated from a specification with a probability
+matrix also requires `recording_probabilities` in the same row and visit order.
+
+```@example records
+println(to_observation_julia_code(study; method = :va_ppi_f))
+```
+
+### Experimental double robustness
+
+For a singleton `LongitudinalLinearModel`, opt in with
+`experimental = true`, `method = :dr_va_ppi_f` or `:dr_va_ppi_m` and a
+`conditional_means` vector naming the external conditional means at each visit.
+A structural visit uses its recorded outcome. The conditional means and
+prediction scores serve distinct purposes. With misspecified recording
+probabilities the means must be correct, the true and working recording
+models must condition on common information, and the masked prediction score
+must be conditionally centred at its population root. See
+[Li, Chen and Wu, Theorem 2 and Supplement §S3.9](https://arxiv.org/html/2612.15781v1).
+The [validation study](https://github.com/SimonAB/causal-dynamics-book/blob/main/scripts/stress_harness/PPI_VALIDATION.md)
+found finite-sample bias with miscalibrated scores even under correct
+recording probabilities. Treat this option as experimental.

@@ -62,13 +62,13 @@ function _observation_view(state, df, request)
     end
     subjects = [(; id = string(subject), visits = [visit(i, j) for j in eachindex(times)])
                 for (i, subject) in enumerate(binding.ids)]
-    return (; subjects, times)
+    return (; subjects, times), binding
 end
 
 function _observation_response!(source, state, request)
     seq = get(request, "seq", 0)
     nodes = [(; id = id.value, label = state.semantics.nodes[id].label) for id in state.semantics.order]
-    result = error = nothing
+    result = analysis = error = nothing
     try
         op = get(request, "op", "refresh")
         if op == "load"
@@ -78,12 +78,21 @@ function _observation_response!(source, state, request)
             source[] = (; table, raw)
         elseif op == "clear"
             source[] = nothing
-        elseif op == "bind"
+        elseif op in ("bind", "estimate")
             isnothing(source[]) && throw(ArgumentError("Load a table before mapping visits."))
             table, raw = source[]
             # Numeric-looking identifiers such as 001 and 1 must stay distinct.
             df = isnothing(raw) ? table : _parse_csv_text(raw; text_column = Symbol(request["id"]), min_rows = 1)
-            result = _observation_view(state, df, request)
+            result, view = _observation_view(state, df, request)
+            if op == "estimate"
+                # A failed recording model must leave the bound records visible.
+                try
+                    analysis = _analyse_observations(view, request["analysis"])
+                catch err
+                    err isa Union{ArgumentError,KeyError} || rethrow()
+                    analysis = (; error = sprint(showerror, err))
+                end
+            end
         elseif op != "refresh"
             throw(ArgumentError("Unknown observation request."))
         end
@@ -94,7 +103,9 @@ function _observation_response!(source, state, request)
     columns = isnothing(source[]) ? String[] : names(source[].table)
     notice = isdefined(CausalTargeted, :run_longitudinal_ppi) ? nothing :
         "This view displays records. Longitudinal estimation in Julia requires CausalTargeted 0.9.2 or later."
-    return (; seq, nodes, columns, result, error, notice)
+    return (; seq, nodes, columns, result, error, notice, analysis, state.semantic_revision,
+        can_estimate = isdefined(CausalTargeted, :run_longitudinal_ppi),
+        can_dr = isdefined(CausalTargeted, :run_dr_longitudinal_ppi))
 end
 
 function _observation_panel(data; standalone = false)

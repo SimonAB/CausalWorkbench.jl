@@ -46,6 +46,8 @@ workbench_simulation_payload
 
 ```@docs
 bind_observations
+observation_payload
+to_observation_julia_code
 ```
 
 ## Data falsification & certificate-gated estimation
