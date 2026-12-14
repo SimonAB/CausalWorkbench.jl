@@ -35,6 +35,8 @@ include("observation_code.jl")
 include("observation_analysis.jl")
 include("observation_panel.jl")
 include("quarto_export.jl")
+include("dynamic_panel.jl")
+export DynamicWorkbenchSession, dynamic_model_payload, dynamic_model_command!, dynamic_model_panel, export_dynamic_widget
 include("mcp_bridge.jl")
 include("shared_workbench.jl")
 

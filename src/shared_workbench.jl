@@ -328,7 +328,7 @@ function _shared_workbench_app(
         presence_text = map(n -> n == 1 ? "Live shared room · 1 editor connected" : "Live shared room · $n editors connected", room.connected_count)
         banner = DOM.div(
             presence_text;
-            style = "max-width:1440px;margin:.75rem auto 0;padding:.4rem 1rem;font:600 .86rem/1.4 system-ui,sans-serif;color:#1f3a52;",
+            class = "cw-presence",
         )
 
         host = DOM.div()

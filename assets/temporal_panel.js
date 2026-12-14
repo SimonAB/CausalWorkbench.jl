@@ -19,7 +19,7 @@ function mountTemporalPanel(host, horizonObs, payloadObs, studioCommands, studio
     const header = html("div", undefined, "cw-header");
     header.append(
         html("h3", "Unrolled temporal graph (t = 0 … T)"),
-        html("p", "Edit structure on the left; scrub the time horizon below to inspect unrolled dynamics and longitudinal identification.", "cw-subtitle"),
+        html("p", "Adjust the horizon to see how the graph unfolds from baseline (t = 0).", "cw-subtitle"),
     );
 
     // Horizon scrubber
@@ -28,7 +28,7 @@ function mountTemporalPanel(host, horizonObs, payloadObs, studioCommands, studio
     const slider = html("input", undefined, "cw-scrubber");
     slider.type = "range";
     slider.min = "0";
-    slider.max = "10";
+    slider.max = "20";
     slider.step = "1";
     slider.value = String(horizonObs.value ?? 3);
     slider.setAttribute("aria-label", "Temporal unrolling horizon T");
@@ -468,7 +468,7 @@ function mountTemporalPanel(host, horizonObs, payloadObs, studioCommands, studio
         } else {
             diagBox.className = "cw-diag";
             diagBox.append(html("div", "Select an exposure and outcome", "cw-diag-badge"));
-            list.append(html("li", "Click a node on the left canvas and mark one Exposure and one Outcome to evaluate longitudinal identification."));
+            list.append(html("li", "Click a node on the graph canvas and mark one Exposure and one Outcome to evaluate longitudinal identification."));
             for (const d of payload.diagnostics || []) list.append(html("li", d));
         }
         diagBox.append(list);

@@ -223,6 +223,7 @@ function workbench_drawer_panel(;
     data::Union{Nothing, DataFrames.DataFrame} = nothing,
     initial_open::Bool = false,
     room = nothing,
+    dynamic_model = nothing,
 )
     0 <= horizon <= 20 || throw(ArgumentError("horizon must lie in 0:20."))
     t_panel = temporal_panel(horizon)
@@ -231,7 +232,7 @@ function workbench_drawer_panel(;
     # Participant records stay in the local session, outside room synchronisation.
     observation = isnothing(room) ? _observation_panel(data) : nothing
     drawer_script = Bonito.JSCode([Bonito.JSString(read(joinpath(WORKBENCH_ASSETS, "workbench_drawer.js"), String))])
-    drawer_style = read(joinpath(WORKBENCH_ASSETS, "temporal_panel.css"), String)
+    drawer_style = read(joinpath(WORKBENCH_ASSETS, "workspace.css"), String)
 
     return function (session, studio, commands, responses)
         ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
@@ -378,7 +379,7 @@ function workbench_drawer_panel(;
         bar = DOM.div(
             DOM.label(
                 toggle_input,
-                DOM.span("Temporal unrolling & simulation");
+                DOM.span("Analysis tools");
                 class = "cw-toggle-pill",
             ),
             DOM.span(initial_open ? "On" : "Off";
@@ -394,11 +395,15 @@ function workbench_drawer_panel(;
             ; class = "cw-nudge", hidden = true,
         )
 
+        # Keep every panel mounted so switching tools preserves inputs, local
+        # records and the existing Bonito subscriptions.
+        function tool(name, panel)
+            DOM.div(panel(session, studio, commands, responses); class="cw-tool cw-tool-$name")
+        end
         body_children = (
-            t_panel(session, studio, commands, responses),
-            s_panel(session, studio, commands, responses),
-            d_panel(session, studio, commands, responses),
-            (isnothing(observation) ? () : (observation(session, studio, commands, responses),))...,
+            (isnothing(dynamic_model) ? () : (tool("paths",dynamic_model_panel(dynamic_model)),))...,
+            tool("time",t_panel), tool("simulate",s_panel), tool("data",d_panel),
+            (isnothing(observation) ? () : (tool("records",observation),))...,
         )
         body = if initial_open
             DOM.div(body_children...; class = "cw-drawer-body")
@@ -406,12 +411,15 @@ function workbench_drawer_panel(;
             DOM.div(body_children...; class = "cw-drawer-body", hidden = true)
         end
 
+        drawer_class = initial_open ? "cw-drawer" : "cw-drawer cw-drawer-is-collapsed"
+        isnothing(data) || (drawer_class *= " cw-has-data")
         wrapper = DOM.div(
+            DOM.style(read(joinpath(WORKBENCH_ASSETS,"temporal_panel.css"),String)),
             DOM.style(drawer_style),
             bar,
             nudge,
             body;
-            class = initial_open ? "cw-drawer" : "cw-drawer cw-drawer-is-collapsed",
+            class = drawer_class,
         )
 
         Bonito.onload(session, wrapper, js"""

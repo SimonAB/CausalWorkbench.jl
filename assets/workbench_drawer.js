@@ -23,29 +23,105 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
         return root.closest(".dag-workbench-layout");
     }
 
-    // Keep the toggle bar and cycle nudge anchored consistently under the static DAG, above "Graph code"
-    function anchorUnderStudio() {
-        const layout = layoutEl();
-        if (!layout) return;
-        const studioHost = (typeof layout.querySelector === "function" && layout.querySelector(".dag-studio"))
-            || (layout.firstElementChild && layout.firstElementChild !== root ? layout.firstElementChild : null);
-        if (!studioHost) return;
-        const codeDetails = typeof studioHost.querySelector === "function"
-            ? (studioHost.querySelector(":scope > details.dag-studio-code-drawer")
-                || studioHost.querySelector(":scope > details"))
-            : null;
-        if (codeDetails && codeDetails.parentNode === studioHost && typeof studioHost.insertBefore === "function") {
-            if (bar) studioHost.insertBefore(bar, codeDetails);
-            if (nudge) studioHost.insertBefore(nudge, codeDetails);
-        } else if (typeof studioHost.append === "function") {
-            if (bar) studioHost.append(bar);
-            if (nudge) studioHost.append(nudge);
+    const layout = layoutEl();
+    const uid = "cw-" + Math.random().toString(36).slice(2);
+    const tools = [
+        ["paths", "Paths", "Dynamic models and path proofs", "M3 16C8 16 7 5 12 5S16 16 21 16M3 8C9 8 12 19 21 5"],
+        ["time", "Time", "Unroll the graph over time", "M3 12h18m-17-4v8m8-11v14m8-11v8"],
+        ["simulate", "Simulate", "Compare interventions with a shared baseline", "M3 18h18M3 14l5-6 5 4 7-9M3 5l6 8 5 2 6-4"],
+        ["data", "Data", "Check the graph and estimate effects", "M3 4h18v16H3zM3 9h18M3 14h18M10 9v11"],
+        ["records", "Records", "Map visits, measurements and missing records", "M5 5h14v16H5zM9 3h6v4H9zM9 12h6m-6 4h4"],
+    ];
+    const tabs = document.createElement("div");
+    tabs.className = "cw-tabs";
+    tabs.setAttribute("role","tablist");
+    tabs.setAttribute("aria-label","Analysis tools");
+    body.prepend(tabs);
+    body.id = uid;
+    toggle.setAttribute("aria-controls",uid);
+    const buttons = new Map();
+    function selectTool(name, focus=false) {
+        for(const [id, {tab,pane}] of buttons) {
+            const selected = name === id;
+            tab.setAttribute("aria-selected",String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+            pane.hidden = !selected;
+            if (selected && focus) tab.focus();
         }
     }
-    anchorUnderStudio();
-    if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(anchorUnderStudio);
+    for(const [id,title,description,d] of tools) {
+        const pane = body.querySelector(".cw-tool-"+id);
+        if(!pane) continue;
+        const tab = document.createElement("button");
+        tab.type="button";
+        tab.title=description;
+        tab.id=uid+"-tab-"+id;
+        pane.id=uid+"-"+id;
+        tab.setAttribute("role","tab");
+        tab.setAttribute("aria-controls",pane.id);
+        pane.setAttribute("role","tabpanel");
+        pane.setAttribute("aria-labelledby",tab.id);
+        pane.tabIndex=0;
+        const ns="http://www.w3.org/2000/svg";
+        const icon=document.createElementNS(ns,"svg"), path=document.createElementNS(ns,"path");
+        icon.setAttribute("viewBox","0 0 24 24");
+        icon.setAttribute("aria-hidden","true");
+        path.setAttribute("d",d);
+        icon.append(path);
+        tab.append(icon,title);
+        tab.onclick=()=>selectTool(id);
+        tab.onkeydown=e=>{
+            const ids=[...buttons.keys()], i=ids.indexOf(id);
+            const to={ArrowRight:(i+1)%ids.length,ArrowLeft:(i+ids.length-1)%ids.length,Home:0,End:ids.length-1}[e.key];
+            if(to===undefined) return;
+            e.preventDefault();
+            selectTool(ids[to],true);
+        };
+        tabs.append(tab);
+        buttons.set(id,{tab,pane});
     }
+    body.id=uid+"-body";
+    toggle?.setAttribute("aria-controls",body.id);
+    selectTool(buttons.has("paths")?"paths":root.classList.contains("cw-has-data")?"data":"time");
+
+    if(layout) {
+        layout.classList.add("cw-workspace");
+        const title=document.createElement("strong");
+        title.className="cw-title";
+        title.textContent="Causal Workbench";
+        const theme=document.createElement("select");
+        theme.setAttribute("aria-label","Colour theme");
+        for(const name of ["System","Light","Dark"]) theme.add(new Option(name,name.toLowerCase()));
+        theme.onchange=()=>{ layout.dataset.theme=theme.value; };
+        const jump=document.createElement("button");
+        jump.type="button";
+        jump.className="cw-jump";
+        jump.textContent="Go to tools ↓";
+        jump.onclick=()=>{
+            applyOpenState(true,true);
+            tabs.querySelector('[aria-selected="true"]').focus();
+            tabs.scrollIntoView({block:"start"});
+        };
+        bar.prepend(title);
+        bar.append(jump,theme);
+        layout.prepend(bar,nudge);
+    }
+    // Bind the existing grid labels even when a panel is mounted after the drawer.
+    let fieldIndex=0;
+    function bindLabels() {
+        for(const label of body.querySelectorAll(".cw-form-grid > label:not([for])")) {
+            const next=label.nextElementSibling;
+            const input=next?.matches("select,input,textarea")?next:next?.querySelector("input,select,textarea");
+            if(!input) continue;
+            if(!input.id) input.id=uid+"-field-"+(++fieldIndex);
+            label.htmlFor=input.id;
+        }
+    }
+    bindLabels();
+    new MutationObserver(changes=>{
+        if(changes.some(change=>[...change.addedNodes].some(n=>n.nodeType===1 &&
+            (n.matches("label,.cw-form-grid") || n.querySelector("label"))))) bindLabels();
+    }).observe(body,{childList:true,subtree:true});
 
     function applyOpenState(open, notifyServer) {
         isOpen = Boolean(open);
@@ -102,6 +178,7 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
                 seq: ++nudgeSeq,
             });
             hideNudge();
+            selectTool("time");
             applyOpenState(true, false);
             feedbackReqObs.notify(payload);
         });
@@ -173,6 +250,7 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
         if (edges) {
             const hasLagged = edges.some((e) => typeof e.lag === "number" && e.lag >= 1);
             if (hasLagged && !hadLaggedEdges && !isOpen) {
+                selectTool("time");
                 applyOpenState(true, false);
             }
             hadLaggedEdges = hasLagged;

@@ -7,11 +7,11 @@ function mountDataPanel(host, reqObs, payloadObs) {
         return el;
     };
 
-    host.classList.add("cw-panel", "cw-sim-panel");
+    host.classList.add("cw-panel", "cw-data-panel");
     const header = html("div", undefined, "cw-header");
     header.append(
-        html("h3", "Data falsification & certified LMTP estimation"),
-        html("p", "Load a CSV dataset to test implied d-separations and run certificate-gated CausalTargeted.jl estimation. Missing values are never silently coerced.", "cw-subtitle"),
+        html("h3", "Check the graph and estimate a shift"),
+        html("p", "Test the conditional independences implied by the graph. Estimation of a treatment shift requires an identification certificate.", "cw-subtitle"),
     );
 
     const form = html("div", undefined, "cw-form-grid");
@@ -38,9 +38,11 @@ function mountDataPanel(host, reqObs, payloadObs) {
     );
 
     let lastCsv = "";
-    const runBtn = html("button", "Run falsification & estimation");
+    const runBtn = html("button", "Run checks and estimation");
     runBtn.type = "button";
+    deltaInput.required = alphaInput.required = true;
     const sendReq = () => {
+        if (!deltaInput.reportValidity() || !alphaInput.reportValidity()) return;
         reqObs.notify(JSON.stringify({
             csv: lastCsv,
             shift_delta: parseFloat(deltaInput.value || "0.5"),
@@ -50,7 +52,19 @@ function mountDataPanel(host, reqObs, payloadObs) {
     fileInput.addEventListener("change", () => {
         const file = fileInput.files?.[0];
         if (!file) return;
-        file.text().then(txt => { lastCsv = txt; sendReq(); });
+        runBtn.disabled = true;
+        file.text().then(txt => {
+            if (fileInput.files[0] !== file) return;
+            if (!txt.trim()) throw Error("The selected CSV is empty.");
+            lastCsv = txt;
+            runBtn.disabled = false;
+            sendReq();
+        }).catch(err => {
+            if (fileInput.files[0] === file) {
+                lastCsv = "";
+                render(JSON.stringify({error:err.message}));
+            }
+        });
     });
     runBtn.addEventListener("click", sendReq);
 
@@ -63,6 +77,9 @@ function mountDataPanel(host, reqObs, payloadObs) {
     codeArea.readOnly = true;
     codeDrawer.append(codeArea);
 
+    falsBox.setAttribute("role","status");
+    estBox.setAttribute("role","status");
+    codeArea.setAttribute("aria-label","CausalTargeted Julia code");
     host.append(header, form, runBtn, falsBox, estBox, codeDrawer);
 
     function render(raw) {
@@ -71,6 +88,8 @@ function mountDataPanel(host, reqObs, payloadObs) {
         falsBox.replaceChildren();
         estBox.replaceChildren();
         codeArea.value = "";
+        codeDrawer.hidden = true;
+        runBtn.disabled = !p.has_data && !lastCsv;
 
         if (p.error) {
             falsBox.className = "cw-diag cw-diag-warn";
@@ -80,7 +99,7 @@ function mountDataPanel(host, reqObs, payloadObs) {
         }
         if (!p.has_data) {
             falsBox.className = "cw-diag";
-            falsBox.textContent = "Upload a CSV (or pass data=df to causal_workbench) to run testable-implication falsification and certified LMTP estimation.";
+            falsBox.textContent = "Choose a CSV to run the first check automatically, or supply a data frame when opening the Workbench.";
             estBox.hidden = true;
             return;
         }
@@ -92,6 +111,7 @@ function mountDataPanel(host, reqObs, payloadObs) {
             falsBox.append(html("div",
                 f.falsified
                     ? `Graph falsified: ${f.n_violated} / ${f.n_tested} implied d-separations violated (FDR α = ${f.alpha})`
+                    : !f.n_tested ? "The graph implies no testable independences for these data."
                     : `Testable implications: 0 / ${f.n_tested} violated (n = ${f.n})`,
                 "cw-diag-badge"
             ));
@@ -120,6 +140,7 @@ function mountDataPanel(host, reqObs, payloadObs) {
                 );
                 if (e.positivity_warning) estBox.append(html("div", e.reason));
                 codeArea.value = e.code || "";
+                codeDrawer.hidden = !codeArea.value;
             }
         }
     }

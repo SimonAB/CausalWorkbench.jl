@@ -16,8 +16,8 @@ function mountSimulationPanel(host, configObs, payloadObs, studioResponses) {
     host.classList.add("cw-panel", "cw-sim-panel");
     const header = html("div", undefined, "cw-header");
     header.append(
-        html("h3", "Executable dynamics & shared-U counterfactuals"),
-        html("p", "Simulates structural equations on the unrolled graph (distinct from graphical Preview do(·)). Non-descendants remain strictly invariant.", "cw-subtitle"),
+        html("h3", "Simulate an intervention"),
+        html("p", "Compare the same unit under two regimes using shared exogenous draws. Preview do(·) on the canvas shows only the graphical change.", "cw-subtitle"),
     );
 
     const cfg = JSON.parse(configObs.value || "{}");
@@ -39,7 +39,7 @@ function mountSimulationPanel(host, configObs, payloadObs, studioResponses) {
     const onsetInput = html("input");
     onsetInput.type = "number";
     onsetInput.min = "0";
-    onsetInput.max = "10";
+    onsetInput.max = "20";
     onsetInput.value = String(cfg.onset_time ?? 0);
 
     const valRow = html("div", undefined, "cw-val-row");
@@ -61,17 +61,24 @@ function mountSimulationPanel(host, configObs, payloadObs, studioResponses) {
     const horizonInput = html("input");
     horizonInput.type = "number";
     horizonInput.min = "1";
-    horizonInput.max = "10";
+    horizonInput.max = "20";
     horizonInput.value = String(cfg.horizon ?? 3);
 
     form.append(
         html("label", "Intervention"), kindSelect,
         html("label", "Target variable"), varSelect,
-        html("label", "Start time t_start"), onsetInput,
+        html("label", "Start time"), onsetInput,
         html("label", "Value / shift δ"), valRow,
-        html("label", "Counterfactual unit #"), unitInput,
-        html("label", "Sim horizon T"), horizonInput,
+        html("label", "Unit number"), unitInput,
+        html("label", "Horizon T"), horizonInput,
     );
+
+    function syncIntervention() {
+        for(const control of [varSelect,onsetInput,valSlider]) control.disabled=kindSelect.value==="none";
+        valReadout.hidden=kindSelect.value==="none";
+    }
+    kindSelect.addEventListener("change",syncIntervention);
+    syncIntervention();
 
     const summaryBar = html("div", undefined, "cw-diag");
     const legend = html("div", undefined, "cw-legend");

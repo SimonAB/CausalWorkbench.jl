@@ -11,6 +11,7 @@ using Sockets
 import Bonito
 
 @testset "CausalWorkbench.jl" begin
+    include("test_dynamic_panel.jl")
     include("test_observation_bridge.jl")
     include("test_observation_panel.jl")
     include("test_observation_analysis.jl")

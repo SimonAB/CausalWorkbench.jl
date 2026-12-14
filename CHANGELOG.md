@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- Switch between analysis tools without losing inputs. The graph canvas and tools share a responsive layout, keyboard navigation and a system, light or dark colour scheme.
+- Inspect nonlinear dynamic models, compare paths under shared inputs and check or replay conditional derivations in the [dynamic model panel](docs/src/dynamic-models.md).
+- Graph code uses DAGMakie 0.5 to retain trajectory metadata and directed graph semantics in readable Julia exports.
+
 ## 0.2.2 - 2026-12-13
 
 ### Added

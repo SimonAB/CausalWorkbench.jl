@@ -8,6 +8,9 @@ Interactive causal modelling workbench for [*Causal Dynamics of Complex Systems*
 
 ## Capabilities (Phases 2–4)
 
+- **[Dynamic causal models](docs/src/dynamic-models.md)** opens the Paths tab
+  for graph transformations, shared-input path comparisons and conditional
+  proofs. Graph code preserves trajectory metadata in readable `@dag` exports.
 - **Temporal unrolling & Time-Scrubber (`unroll_state`, `temporal_panel`):**
   exposes `CausalDynamics.jl` orthogonal temporal fields (`temporal_support`,
   `value_representation`, `ReferentSpec`, edge lags), animates rolled feedback

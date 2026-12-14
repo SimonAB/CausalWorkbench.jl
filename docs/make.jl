@@ -18,6 +18,7 @@ makedocs(
         "Tutorial" => "tutorial-temporal.md",
         "Intermittent observations" => "observations.md",
         "User Guide" => "guide.md",
+        "Dynamic causal models" => "dynamic-models.md",
         "Self-Hosted Rooms & Tailscale" => "shared_rooms.md",
         "Case Studies" => "showcases.md",
         "API Reference" => "api.md",

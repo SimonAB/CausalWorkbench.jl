@@ -101,3 +101,13 @@ mcp_tool_schemas
 handle_jsonrpc
 serve_mcp_stdio
 ```
+
+## Experimental dynamic models
+
+```@docs
+DynamicWorkbenchSession
+dynamic_model_payload
+dynamic_model_command!
+dynamic_model_panel
+export_dynamic_widget
+```
