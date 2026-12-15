@@ -10,6 +10,14 @@ function _obs_target_code(target)
     target isa CausalTargeted.VisitMeans && return "VisitMeans()"
     target isa CausalTargeted.VisitMeanChange &&
         return "VisitMeanChange($(target.from), $(target.to))"
+    if _is_pair_transition_target(target)
+        length(target.pairs) == 1 &&
+            return "VisitPairTransition($(target.pairs[1][1]), $(target.pairs[1][2]))"
+        pairs_code = "[" * join(["($(s), $(t))" for (s, t) in target.pairs], ", ") * "]"
+        return "VisitPairTransition($pairs_code)"
+    elseif _is_conditional_acquisition_target(target)
+        return "ConditionalAcquisition($(target.from), $(target.to))"
+    end
     target isa CausalTargeted.LongitudinalLinearModel &&
         return "LongitudinalLinearModel($(_obs_design(target.designs)))"
     target isa CausalTargeted.PairwiseSlope &&

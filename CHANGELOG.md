@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-15
+
+### Added
+
+- Budget measurement-design comparisons (`observation_design_summary`, `simulate_observation_designs`, `compare_observation_designs`, `evaluate_observation_designs_mc`), blocking unsupported exact-budget and common-panel visit-wise weighting.
+- Offline precomputed observation Quarto widgets (`export_observation_widget`, `write_observation_widget`) and read-only aggregate MCP tools (`observation_support`, `observation_estimate`) with privacy sanitisation excluding raw records, subject IDs, individual influences, and private paths.
+- Support for `CausalTargeted.VisitPairTransition` and `CausalTargeted.ConditionalAcquisition` in observation binding, estimation, Julia code export, and budget design comparisons.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

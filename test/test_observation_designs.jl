@@ -173,6 +173,59 @@
         zero_summary = observation_design_summary(; n = 100, visits = 5, budget = 0, budget_mode = :expected)
         @test !zero_summary.random_per_visit.inference_supported
         @test zero_summary.random_per_visit.expected_pairs_between_followups == 0.0
+
+        @test_throws ArgumentError compare_observation_designs(sim_exp; target = :unknown)
+        @test_throws ArgumentError compare_observation_designs(sim_exp; target = :pair_transition, from = 3, to = 2)
+        @test_throws ArgumentError compare_observation_designs(sim_exp; target = :conditional_acquisition, from = 2, to = 6)
+
+        if isdefined(CausalTargeted, :VisitPairTransition) && isdefined(CausalTargeted, :ConditionalAcquisition)
+            @testset "Transition and conditional acquisition targets" begin
+                sim_exp_pair = simulate_observation_designs(; n = 300, budget = 600, seed = 813, budget_mode = :expected)
+                for (tgt_sym, expected_label, support_len) in (
+                    (:pair_transition, "Pr(Y[1]=0, Y[2]=1)", 1),
+                    (:conditional_acquisition, "Pr(Y[2]=1 | Y[1]=0)", 2),
+                )
+                    cmp_exp_t = compare_observation_designs(sim_exp_pair; target = tgt_sym, from = 2, to = 3)
+                    @test cmp_exp_t.target === tgt_sym
+                    @test length(cmp_exp_t.truth) == 1
+                    @test 0.0 < cmp_exp_t.truth[1] < 1.0
+                    @test cmp_exp_t.scenarios[:common_panel].status === :blocked
+                    @test cmp_exp_t.scenarios[:common_panel].estimates === nothing
+                    @test cmp_exp_t.scenarios[:common_panel].empirical_coverage === nothing
+
+                    for d in (:random_per_visit, :preferential_positive, :mnar_violation)
+                        res = cmp_exp_t.scenarios[d]
+                        @test res.status === :ok
+                        @test length(res.estimates) == 1
+                        @test length(res.se) == 1
+                        @test length(res.ci_lower) == 1
+                        @test length(res.ci_upper) == 1
+                        @test length(res.ess) == support_len
+                        @test length(res.max_weight) == support_len
+                        @test length(res.contributing) == support_len
+                        @test isfinite(only(res.estimates))
+                        @test only(res.se) > 0
+                        @test res.empirical_coverage === nothing
+                        @test res.payload.parameter_labels == [expected_label]
+                    end
+
+                    for alt_method in (:wov, :va_ppi_m)
+                        cmp_alt_t = compare_observation_designs(sim_exp_pair; method = alt_method,
+                            correction = :df, target = tgt_sym, from = 2, to = 3)
+                        @test cmp_alt_t.scenarios[:common_panel].status === :blocked
+                        @test cmp_alt_t.scenarios[:random_per_visit].status === :ok
+                        @test length(cmp_alt_t.scenarios[:random_per_visit].estimates) == 1
+                    end
+
+                    cmp_exact_t = compare_observation_designs(sim_exact; target = tgt_sym, from = 2, to = 3)
+                    for res in values(cmp_exact_t.scenarios)
+                        @test res.status === :blocked
+                        @test res.estimates === nothing
+                        @test res.empirical_coverage === nothing
+                    end
+                end
+            end
+        end
     end
 
     @testset "Monte Carlo evaluation and unsupported refusal" begin

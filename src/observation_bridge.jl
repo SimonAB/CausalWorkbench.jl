@@ -2,6 +2,14 @@
 
 _observation_number(x) = x isa Real && isfinite(Float64(x))
 
+_is_pair_transition_target(target) =
+    isdefined(CausalTargeted, :VisitPairTransition) &&
+    target isa CausalTargeted.VisitPairTransition
+
+_is_conditional_acquisition_target(target) =
+    isdefined(CausalTargeted, :ConditionalAcquisition) &&
+    target isa CausalTargeted.ConditionalAcquisition
+
 function _observation_column(data, column::Symbol)
     hasproperty(data, column) || throw(ArgumentError("Column :$column is absent from the observation table."))
     return data[!, column]

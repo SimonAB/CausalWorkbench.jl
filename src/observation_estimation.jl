@@ -19,6 +19,8 @@ function _observation_remedy(error, method)
         return "Check which masks retain observations made by design. Consider the minimal mask or prespecify supported patterns."
     elseif occursin(r"leverage|df correction", error)
         return "Inspect the number of subjects and the fitted design before selecting an uncertainty correction."
+    elseif occursin("denominator", error)
+        return "Ensure at least one observed subject is initially negative at the conditioning visit."
     elseif occursin(r"singular|unidentified|support|root", error)
         return method in (:va_ppi_m, :dr_va_ppi_m) ?
             "Inspect the exact-pattern counts and target design. If relevant patterns are empty, consider F or WOV." :
@@ -98,6 +100,46 @@ function _observation_eligibility(R, sets, masks)
     return (; observed, filtered, missing_exact)
 end
 
+_obs_time_label(t) = isinteger(t) ? string(Int(t)) : string(t)
+
+function _observation_parameter_label(spec, j)
+    target = spec.target
+    target isa CausalTargeted.VisitMeans && return "Mean at t = $(spec.times[j])"
+    target isa CausalTargeted.VisitMeanChange &&
+        return "Mean change from t = $(spec.times[target.from]) to t = $(spec.times[target.to])"
+    if _is_pair_transition_target(target)
+        from, to = target.pairs[j]
+        return "Pr(Y[$(_obs_time_label(spec.times[from]))]=0, Y[$(_obs_time_label(spec.times[to]))]=1)"
+    elseif _is_conditional_acquisition_target(target)
+        return "Pr(Y[$(_obs_time_label(spec.times[target.to]))]=1 | Y[$(_obs_time_label(spec.times[target.from]))]=0)"
+    end
+    j == 1 && return "Intercept"
+    columns = target isa CausalTargeted.PairwiseSlope ? [target.covariates[j - 1]] :
+        unique([names[j - 1] for names in target.designs])
+    return "Coefficient for " * join(columns, ", ")
+end
+
+function _observation_parameter_labels(spec)
+    spec === nothing && return String[]
+    target = spec.target
+    if target isa CausalTargeted.VisitMeans
+        return [_observation_parameter_label(spec, j) for j in eachindex(spec.times)]
+    elseif target isa CausalTargeted.VisitMeanChange
+        return [_observation_parameter_label(spec, 1)]
+    elseif _is_pair_transition_target(target)
+        return [_observation_parameter_label(spec, j) for j in eachindex(target.pairs)]
+    elseif _is_conditional_acquisition_target(target)
+        return [_observation_parameter_label(spec, 1)]
+    elseif target isa CausalTargeted.LongitudinalLinearModel
+        n_coef = isempty(target.designs) ? 1 : length(first(target.designs)) + 1
+        return [_observation_parameter_label(spec, j) for j in 1:n_coef]
+    elseif target isa CausalTargeted.PairwiseSlope
+        n_coef = length(target.covariates) + 1
+        return [_observation_parameter_label(spec, j) for j in 1:n_coef]
+    end
+    return String[]
+end
+
 function _observation_benchmark(data, spec, mode)
     outcomes, times, target, visit_sets = spec.outcomes, spec.times, spec.target, spec.visit_sets
     if target isa CausalTargeted.VisitMeanChange
@@ -105,6 +147,20 @@ function _observation_benchmark(data, spec, mode)
         outcomes, times = outcomes[positions], times[positions]
         from, to = target.from < target.to ? (1, 2) : (2, 1)
         target = CausalTargeted.VisitMeanChange(from, to)
+        visit_sets = :auto
+    elseif _is_pair_transition_target(target)
+        positions = sort!(unique(Int[v for (s, t) in target.pairs for v in (s, t)]))
+        outcomes, times = outcomes[positions], times[positions]
+        remapped_pairs = Tuple{Int,Int}[
+            (findfirst(==(s), positions), findfirst(==(t), positions))
+            for (s, t) in target.pairs
+        ]
+        target = CausalTargeted.VisitPairTransition(remapped_pairs)
+        visit_sets = :auto
+    elseif _is_conditional_acquisition_target(target)
+        positions = [target.from, target.to]
+        outcomes, times = outcomes[positions], times[positions]
+        target = CausalTargeted.ConditionalAcquisition(1, 2)
         visit_sets = :auto
     else
         positions = eachindex(outcomes)
@@ -231,7 +287,8 @@ function observation_payload(binding; method::Symbol = :wov, level::Real = 0.95,
     checks = (; subjects, recorded, observation_rates = recorded ./ subjects, probability_error,
         probability_remedy, mask_error, mask_remedy)
     diagnostics = (; declared_assumptions, checks, unresolved_questions)
+    parameter_labels = _observation_parameter_labels(spec)
     return (; method, level, correction, descriptive = true, experimental,
-        selected.result, comparisons, benchmarks, probabilities, eligibility, diagnostics,
-        selected.error, selected.remedy)
+        parameter_labels, selected.result, comparisons, benchmarks, probabilities,
+        eligibility, diagnostics, selected.error, selected.remedy)
 end

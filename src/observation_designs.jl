@@ -468,13 +468,73 @@ function simulate_observation_designs(;
     )
 end
 
+const _OBSERVATION_DESIGN_TARGETS = (:visit_means, :pair_transition, :conditional_acquisition)
+
+function _design_transition_truth(from::Int, to::Int)
+    p0, p1 = 0.10, 0.30
+    for _ in 2:from
+        p0 = 0.12 + 0.52 * p0
+        p1 = 0.12 + 0.18 + 0.52 * p1
+    end
+    q0, q1 = 0.0, 0.0
+    for _ in (from + 1):to
+        q0 = 0.12 + 0.52 * q0
+        q1 = 0.12 + 0.18 + 0.52 * q1
+    end
+    joint = 0.5 * (1.0 - p0) * q0 + 0.5 * (1.0 - p1) * q1
+    denom = 0.5 * (1.0 - p0) + 0.5 * (1.0 - p1)
+    return joint, joint / denom
+end
+
+function _resolve_design_target(target::Symbol, from::Int, to::Int, sim)
+    target in _OBSERVATION_DESIGN_TARGETS ||
+        throw(ArgumentError("Unsupported target :$target; choose from $(_OBSERVATION_DESIGN_TARGETS)."))
+    target === :visit_means && return nothing, sim.truth
+    visits = length(sim.times)
+    1 <= from < to <= visits ||
+        throw(ArgumentError("Transition targets require 1 <= from < to <= $visits; got ($from, $to)."))
+    target_sym = target === :pair_transition ? :VisitPairTransition : :ConditionalAcquisition
+    isdefined(CausalTargeted, target_sym) ||
+        throw(ArgumentError("Target :$target requires a compatible CausalTargeted checkout with $target_sym."))
+    target_obj = getfield(CausalTargeted, target_sym)(from, to)
+    joint, cond = _design_transition_truth(from, to)
+    truth = Float64[target === :pair_transition ? joint : cond]
+    return target_obj, truth
+end
+
+function _rebind_design_target(binding, target_obj)
+    target_obj === nothing && return binding
+    base_spec = binding.spec
+    spec = CausalTargeted.LongitudinalPPISpec(;
+        outcomes = base_spec.outcomes,
+        predictions = base_spec.predictions,
+        times = base_spec.times,
+        structurally_observed = base_spec.structurally_observed,
+        target = target_obj,
+        observation = base_spec.observation,
+        provenance = base_spec.provenance,
+    )
+    return bind_observations(
+        binding.data, spec;
+        id = binding.id,
+        node_map = binding.node_map,
+        indicators = binding.indicators,
+    )
+end
+
 """
-    compare_observation_designs(sim; method=:va_ppi_f, level=0.95, correction=:none)
+    compare_observation_designs(sim; method=:va_ppi_f, level=0.95, correction=:none,
+        target=:visit_means, from=2, to=3)
 
 Compare single-cohort estimation across all scenarios in `sim`. Scenarios with
 `inference_supported == false` (such as `:common_panel` or `:exact` budget
 mode) are never weighted with visit-wise estimators and instead return
 `status = :blocked` with `estimates = nothing` and the blocking reason.
+
+Supported `target` values are `:visit_means` (`VisitMeans()`, default),
+`:pair_transition` (`VisitPairTransition(from, to)`), and
+`:conditional_acquisition` (`ConditionalAcquisition(from, to)`), where `from` and
+`to` are 1-based visit indices with `1 <= from < to <= length(sim.times)`.
 
 Supported scenarios delegate to [`observation_payload`](@ref) and report
 single-cohort estimates, confidence intervals, standard errors, effective sample
@@ -486,12 +546,16 @@ function compare_observation_designs(
     method::Symbol = :va_ppi_f,
     level::Float64 = 0.95,
     correction::Symbol = :none,
+    target::Symbol = :visit_means,
+    from::Int = 2,
+    to::Int = 3,
 )
     method in _OBSERVATION_METHODS ||
         throw(ArgumentError("Unsupported method :$method; choose from $(_OBSERVATION_METHODS)."))
     0 < level < 1 || throw(ArgumentError("Choose a level strictly between zero and one."))
     correction in (:none, :df, :md) ||
         throw(ArgumentError("Unsupported correction :$correction; choose :none, :df, or :md."))
+    target_obj, truth = _resolve_design_target(target, from, to, sim)
 
     results = Dict{Symbol, NamedTuple}()
     for (design, sc) in sim.scenarios
@@ -516,7 +580,8 @@ function compare_observation_designs(
             continue
         end
 
-        payload = observation_payload(sc.binding; method, level, correction)
+        binding = _rebind_design_target(sc.binding, target_obj)
+        payload = observation_payload(binding; method, level, correction)
         fit = payload.result
         if fit === nothing
             results[design] = (;
@@ -561,8 +626,9 @@ function compare_observation_designs(
         method,
         level,
         correction,
+        target,
         times = sim.times,
-        truth = sim.truth,
+        truth,
         scenarios = results,
     )
 end

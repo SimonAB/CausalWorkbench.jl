@@ -147,9 +147,13 @@ The complete-case benchmark restricts the analysis to subjects recorded at
 all target visits. For a change it uses the two endpoints. Naive substitution
 fills missing results with predictions in a temporary table. These are point
 comparisons. To estimate a change, use `VisitMeanChange(1, 2)` so that the
-joint fit accounts for covariance. For the probability of acquisition, the
-drawer reports eligibility only. An initially positive animal lies outside
-the denominator even if both reference results are present.
+joint fit accounts for covariance. In Julia, `VisitPairTransition` and
+`ConditionalAcquisition` are directly supported by [`bind_observations`](@ref),
+[`observation_payload`](@ref), and [`to_observation_julia_code`](@ref) for
+joint transition and conditional acquisition estimation; in the interactive
+Studio drawer, acquisition queries continue to report eligibility only, where
+an initially positive animal lies outside the denominator even if both
+reference results are present.
 
 ### Read the diagnostics
 
@@ -240,9 +244,12 @@ allowing instrument noise, score calibration, and recording dependence
 `compare_observation_designs` returns single-cohort point estimates and
 interval bounds; it never reports an empirical coverage rate for a single
 cohort or an unsupported design, because coverage, bias, and RMSE are
-properties of repeated sampling. Use `evaluate_observation_designs_mc` to
-report repeated-simulation bias, RMSE, empirical coverage, Monte Carlo
-uncertainty, and failed-fit counts.
+properties of repeated sampling. Pass `target = :pair_transition` or
+`target = :conditional_acquisition` (with `from` and `to` visit indices) to
+compare `VisitPairTransition` and `ConditionalAcquisition` across supported
+designs while continuing to block `:common_panel` and `:exact` budgets. Use
+`evaluate_observation_designs_mc` to report repeated-simulation bias, RMSE,
+empirical coverage, Monte Carlo uncertainty, and failed-fit counts.
 
 ### Export offline widgets and read-only MCP summaries
 

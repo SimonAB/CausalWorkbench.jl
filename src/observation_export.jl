@@ -313,22 +313,7 @@ function _observation_mask_summary(binding)
     )
 end
 
-function _observation_estimate_labels(spec)
-    spec === nothing && return String[]
-    target = spec.target
-    if target isa CausalTargeted.VisitMeans
-        return [_estimate_name(spec, j) for j in eachindex(spec.times)]
-    elseif target isa CausalTargeted.VisitMeanChange
-        return [_estimate_name(spec, 1)]
-    elseif target isa CausalTargeted.LongitudinalLinearModel
-        n_coef = isempty(target.designs) ? 1 : length(first(target.designs)) + 1
-        return [_estimate_name(spec, j) for j in 1:n_coef]
-    elseif target isa CausalTargeted.PairwiseSlope
-        n_coef = length(target.covariates) + 1
-        return [_estimate_name(spec, j) for j in 1:n_coef]
-    end
-    return String[]
-end
+_observation_estimate_labels(spec) = _observation_parameter_labels(spec)
 
 function _annotate_observation_julia_code(
     code::Union{Nothing, AbstractString},

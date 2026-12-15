@@ -121,16 +121,7 @@ const _OBS_METHOD_LABELS = (wov = "WOV", va_ppi_f = "VA-PPI-F", va_ppi_m = "VA-P
     dr_va_ppi_f = "Experimental DR-VA-PPI-F", dr_va_ppi_m = "Experimental DR-VA-PPI-M",
     complete_case = "Complete cases", naive_substitution = "Naive substitution")
 
-function _estimate_name(spec, j)
-    target = spec.target
-    target isa CausalTargeted.VisitMeans && return "Mean at t = $(spec.times[j])"
-    target isa CausalTargeted.VisitMeanChange &&
-        return "Mean change from t = $(spec.times[target.from]) to t = $(spec.times[target.to])"
-    j == 1 && return "Intercept"
-    columns = target isa CausalTargeted.PairwiseSlope ? [target.covariates[j-1]] :
-        unique([names[j-1] for names in target.designs])
-    return "Coefficient for " * join(columns, ", ")
-end
+_estimate_name(spec, j) = _observation_parameter_label(spec, j)
 
 # Bonito's JSON encoding of matrices is column-oriented. The panel explicitly
 # indexes subjects first, including for a single subject or a single visit.

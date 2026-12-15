@@ -179,5 +179,88 @@ import CausalTargeted
             @test occursin("external conditional-mean column", invalid.remedy)
             @test invalid.comparisons.wov.error === nothing
         end
+
+        if isdefined(CausalTargeted, :VisitPairTransition) && isdefined(CausalTargeted, :ConditionalAcquisition)
+            @testset "Transition and conditional acquisition parity and code export" begin
+                cc_rows = r1 .& r2
+                naive_y1 = Float64.(coalesce.(data.y1, data.score1))
+                naive_y2 = Float64.(coalesce.(data.y2, data.score2))
+                targets = (
+                    (
+                        target = CausalTargeted.VisitPairTransition(2, 3),
+                        sets = [[2, 3]],
+                        labels = ["Pr(Y[1]=0, Y[3]=1)"],
+                        code_token = "VisitPairTransition(2, 3)",
+                        cc_est = [sum((1 .- data.y1[cc_rows]) .* data.y2[cc_rows]) / count(cc_rows)],
+                        naive_est = [sum((1 .- naive_y1) .* naive_y2) / n],
+                    ),
+                    (
+                        target = CausalTargeted.VisitPairTransition([(1, 2), (2, 3)]),
+                        sets = [[1, 2], [2, 3]],
+                        labels = ["Pr(Y[0]=0, Y[1]=1)", "Pr(Y[1]=0, Y[3]=1)"],
+                        code_token = "VisitPairTransition([(1, 2), (2, 3)])",
+                        cc_est = [
+                            sum((1 .- data.y0[cc_rows]) .* data.y1[cc_rows]) / count(cc_rows),
+                            sum((1 .- data.y1[cc_rows]) .* data.y2[cc_rows]) / count(cc_rows),
+                        ],
+                        naive_est = [
+                            sum((1 .- data.y0) .* naive_y1) / n,
+                            sum((1 .- naive_y1) .* naive_y2) / n,
+                        ],
+                    ),
+                    (
+                        target = CausalTargeted.ConditionalAcquisition(2, 3),
+                        sets = [[2, 3], [2]],
+                        labels = ["Pr(Y[3]=1 | Y[1]=0)"],
+                        code_token = "ConditionalAcquisition(2, 3)",
+                        cc_est = [sum((1 .- data.y1[cc_rows]) .* data.y2[cc_rows]) / sum(1 .- data.y1[cc_rows])],
+                        naive_est = [sum((1 .- naive_y1) .* naive_y2) / sum(1 .- naive_y1)],
+                    ),
+                )
+                for case in targets
+                    for observation in (known, fitted)
+                        spec = CausalTargeted.LongitudinalPPISpec(; metadata..., observation, target = case.target)
+                        binding = bind_observations(data, spec; id, node_map)
+                        @test binding.visit_sets == case.sets
+                        payload = observation_payload(binding; method = :va_ppi_f, level = 0.90, correction = :df)
+                        @test payload.error === nothing
+                        @test payload.parameter_labels == case.labels
+                        for method in (:wov, :va_ppi_f, :va_ppi_m)
+                            direct = CausalTargeted.run_longitudinal_ppi(data, spec; method, level = 0.90, correction = :df)
+                            comparison = getproperty(payload.comparisons, method)
+                            @test comparison.error === nothing
+                            fit = comparison.result
+                            for field in (:estimate, :covariance, :se, :ci_lower, :ci_upper, :ic)
+                                @test getproperty(fit, field) == getproperty(direct, field)
+                            end
+                            @test fit.diagnostics.rank == direct.diagnostics.rank
+                            @test fit.diagnostics.support == direct.diagnostics.support
+                        end
+                        @test payload.benchmarks.complete_case.contributing == count(cc_rows)
+                        @test payload.benchmarks.complete_case.estimate ≈ case.cc_est
+                        @test payload.benchmarks.naive_substitution.contributing == n
+                        @test payload.benchmarks.naive_substitution.estimate ≈ case.naive_est
+
+                        code = to_observation_julia_code(binding; method = :va_ppi_f, level = 0.90, correction = :df)
+                        @test Meta.parseall(code) isa Expr
+                        @test occursin(case.code_token, code)
+                        mod = Module()
+                        Core.eval(mod, :(df = $(copy(data))))
+                        replayed = Base.include_string(mod, code)
+                        @test replayed.estimate == payload.result.estimate
+                        @test replayed.se == payload.result.se
+                    end
+                end
+
+                zero_den = copy(data)
+                zero_den.y0 .= 1
+                bad_spec = CausalTargeted.LongitudinalPPISpec(; metadata..., observation = known,
+                    target = CausalTargeted.ConditionalAcquisition(1, 3))
+                bad_payload = observation_payload(bind_observations(zero_den, bad_spec; id, node_map))
+                @test bad_payload.result === nothing
+                @test occursin("initially negative", bad_payload.remedy)
+                @test isequal(data, original)
+            end
+        end
     end
 end
