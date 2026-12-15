@@ -60,8 +60,17 @@ function mcp_tool_schemas()
            inputSchema = Dict("type" => "object")),
         (; name = "test_implications", description = "Test implied d-separations against the attached DataFrame.",
            inputSchema = Dict("type" => "object")),
-        (; name = "estimate", description = "Run certificate-gated CausalTargeted LMTP estimation on the attached DataFrame.",
-           inputSchema = Dict("type" => "object")),
+        (; name = "estimate", description = "Run certificate-gated CausalTargeted estimation on the attached DataFrame (lmtp_grid, discrete_lmtp, iv_2sls, frontdoor, or proximal_2sls).",
+           inputSchema = Dict("type" => "object", "properties" => Dict(
+               "estimator" => Dict("type" => "string", "description" => "Estimator route: lmtp_grid (default), discrete_lmtp, iv_2sls, frontdoor, or proximal_2sls."),
+               "shift_delta" => Dict("type" => "number", "description" => "Additive shift magnitude for lmtp_grid."),
+               "instrument" => Dict("type" => "string", "description" => "Instrument node symbol for iv_2sls."),
+               "mediator" => Dict("type" => "string", "description" => "Mediator node symbol for frontdoor."),
+               "nce" => Dict("type" => "string", "description" => "Negative-control exposure node symbol for proximal_2sls."),
+               "nco" => Dict("type" => "string", "description" => "Negative-control outcome node symbol for proximal_2sls."),
+               "treat_val" => Dict("type" => "number", "description" => "Treatment arm value for discrete_lmtp / proximal_2sls."),
+               "control_val" => Dict("type" => "number", "description" => "Reference arm value for discrete_lmtp / proximal_2sls."),
+           ))),
         (; name = "observation_support", description = "Return aggregate observation support, mask counts, eligibility summary, and diagnostics for the attached observation_binding.",
            inputSchema = Dict("type" => "object", "properties" => Dict())),
         (; name = "observation_estimate", description = "Run validated longitudinal observation estimation (WOV / VA-PPI) on the attached observation_binding and return aggregate estimates and diagnostics.",
@@ -191,10 +200,34 @@ function _dispatch_tool(session::WorkbenchAgentSession, name::AbstractString, ar
         return test_implications(state, session.data; alpha = α)
     elseif name == "estimate"
         session.data === nothing && throw(ArgumentError("No DataFrame attached to this WorkbenchAgentSession."))
-        δ = Float64(get(args, "shift_delta", 0.5))
-        est = estimate_from_workbench(state, session.data; shift_delta = δ)
+        delta_raw = get(args, "shift_delta", nothing)
+        delta_raw isa Bool && throw(ArgumentError("shift_delta must be numeric, not Bool."))
+        δ = delta_raw === nothing ? 0.5 : Float64(delta_raw)
+        est_raw = get(args, "estimator", nothing)
+        estimator = est_raw === nothing ? :lmtp_grid : Symbol(string(est_raw))
+        opt_sym(k) = let v = get(args, k, nothing)
+            v === nothing ? nothing : (v isa AbstractString && isempty(strip(v))) ? nothing : Symbol(string(v))
+        end
+        instrument = opt_sym("instrument")
+        mediator = opt_sym("mediator")
+        nce = opt_sym("nce")
+        nco = opt_sym("nco")
+        treat_val = something(get(args, "treat_val", nothing), 1)
+        control_val = something(get(args, "control_val", nothing), 0)
+        est = estimate_from_workbench(
+            state, session.data;
+            shift_delta = δ,
+            estimator,
+            instrument,
+            mediator,
+            nce,
+            nco,
+            treat_val,
+            control_val,
+        )
         return (;
             status = string(est.status),
+            estimator = string(est.estimator),
             reason = est.reason,
             strategy = string(est.strategy),
             missing_nodes = est.missing_nodes,

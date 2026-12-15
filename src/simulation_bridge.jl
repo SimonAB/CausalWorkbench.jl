@@ -134,24 +134,46 @@ function _matches_intervention(iv::ExecutableIntervention, var::Symbol, t::Union
     return t === nothing ? true : t >= iv.onset_time
 end
 
+function _active_intervention(
+    ivs::AbstractVector{ExecutableIntervention},
+    var::Symbol,
+    t::Union{Nothing, Int},
+)
+    best::Union{Nothing, ExecutableIntervention} = nothing
+    for iv in ivs
+        _matches_intervention(iv, var, t) || continue
+        if best === nothing || iv.onset_time >= best.onset_time
+            best = iv
+        end
+    end
+    return best
+end
+
 """
     simulate_workbench(state::DAGState, T::Int; intervention=ExecutableIntervention(),
         n_draws=200, seed=42, unit_idx=1)
 
 Run deterministic observational, interventional, and shared-`U` counterfactual
 (Abduction–Action–Prediction) simulations on the unrolled temporal DAG over
-`t = 0:T`. Non-descendants of the intervened node(s) remain strictly invariant.
+`t = 0:T`. Accepts a single `ExecutableIntervention` or a
+`Vector{ExecutableIntervention}` applied simultaneously at each intervention's
+`(variable, onset_time)`. Non-descendants of the intervened node(s) remain
+strictly invariant.
 """
 function simulate_workbench(
     state::DAGState,
     T::Int;
-    intervention::ExecutableIntervention = ExecutableIntervention(),
+    intervention::Union{ExecutableIntervention, AbstractVector{ExecutableIntervention}} = ExecutableIntervention(),
     n_draws::Int = 200,
     seed::Int = 42,
     unit_idx::Int = 1,
 )
     1 <= n_draws <= 5000 || throw(ArgumentError("n_draws must lie in 1:5000, got $n_draws."))
     1 <= unit_idx <= n_draws || throw(ArgumentError("unit_idx must lie in 1:$n_draws, got $unit_idx."))
+
+    ivs = intervention isa ExecutableIntervention ?
+        ExecutableIntervention[intervention] :
+        collect(ExecutableIntervention, intervention)
 
     unrolled = unroll_state(state, T)
     unrolling = unrolled.unrolling
@@ -187,13 +209,13 @@ function simulate_workbench(
         parent_weights = Tuple{Int, Float64}[
             (p, get(m.weights, unrolling.index_node[p][1], 0.5)) for p in parents
         ]
-        is_target = _matches_intervention(intervention, var, t)
-        do_target = is_target && intervention.kind === :do
-        shift_target = is_target && intervention.kind === :shift
+        active_iv = _active_intervention(ivs, var, t)
+        do_target = active_iv !== nothing && active_iv.kind === :do
+        shift_target = active_iv !== nothing && active_iv.kind === :shift
         b0 = m.intercept
         sd = m.noise_sd
         lnk = m.link
-        iv_val = intervention.value
+        iv_val = active_iv === nothing ? 0.0 : active_iv.value
 
         @inbounds for i in 1:n_draws
             η_obs = b0

@@ -19,6 +19,7 @@ import Bonito
     include("test_observation_designs.jl")
     include("test_observation_export.jl")
     include("test_mcp_observations.jl")
+    include("test_workbench_extended.jl")
     # Classic treatment-confounder feedback: A_t -> L_{t+1}, L_t -> A_t, L_t -> Y_t, A_t -> Y_{t+1}
     state = DAGState(; graph_kind = :digraph)
     apply_command!(state, AddNode(NodeID("G"), "Genotype"; position = (0.0, 3.0),

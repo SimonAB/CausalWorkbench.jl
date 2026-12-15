@@ -1,17 +1,147 @@
 # SPDX-License-Identifier: MIT
 
+const _WORKBENCH_ESTIMATORS = (:lmtp_grid, :discrete_lmtp, :iv_2sls, :frontdoor, :proximal_2sls)
+
+function _blocked_estimation_result(;
+    reason::AbstractString,
+    strategy::Symbol,
+    certificate = nothing,
+    missing_nodes::Vector{String} = String[],
+    adjustment_cols::Vector{Symbol} = Symbol[],
+    shift_delta::Union{Nothing, Float64} = nothing,
+    estimator::Symbol = :lmtp_grid,
+)
+    return (;
+        status = :blocked,
+        estimator,
+        reason,
+        strategy,
+        certificate,
+        missing_nodes,
+        adjustment_cols,
+        shift_delta,
+        estimate = nothing,
+        se = nothing,
+        ci_low = nothing,
+        ci_high = nothing,
+        relative_ess = nothing,
+        positivity_warning = false,
+        code = "",
+    )
+end
+
+function _resolve_workbench_node(state::DAGState, sym::Symbol)
+    direct = NodeID(string(sym))
+    haskey(state.semantics.nodes, direct) && return direct
+    for id in state.semantics.order
+        Symbol(state.semantics.nodes[id].label) == sym && return id
+    end
+    return nothing
+end
+
+function _build_causal_dynamics_graph(state::DAGState)
+    length(state.query.exposure) == 1 && length(state.query.outcome) == 1 ||
+        return (; ok = false, reason = "Select one exposure and one outcome.")
+    exposure = only(state.query.exposure)
+    outcome = only(state.query.outcome)
+    exposure != outcome ||
+        return (; ok = false, reason = "Choose distinct exposure and outcome nodes.")
+    state.semantics.graph_kind === :dag ||
+        return (; ok = false, reason = "Identification requires a directed acyclic graph.")
+    if any(edge -> something(edge.lag, 0) != 0, state.semantics.edges) ||
+            any(node -> haskey(node.metadata, :temporal_support), values(state.semantics.nodes))
+        return (; ok = false, reason = "Temporal identification requires a temporal model and query.")
+    end
+
+    latent_ids = Set(state.query.latent)
+    for nd in values(state.semantics.nodes)
+        nd.node_type === Latent && push!(latent_ids, nd.id)
+    end
+    if exposure in latent_ids || outcome in latent_ids || any(in(latent_ids), state.query.conditioning)
+        return (; ok = false, reason = "Exposure, outcome, and conditioning nodes must be observed.")
+    end
+    if exposure in state.query.conditioning || outcome in state.query.conditioning
+        return (; ok = false, reason = "Conditioning must exclude the exposure and outcome.")
+    end
+
+    (; graph, id_to_idx) = DAGMakie.derive_graph(state)
+    ids = state.semantics.order
+    node_names = Dict{Int, Symbol}(i => Symbol(id.value) for (i, id) in enumerate(ids))
+    latent_indices = Set{Int}(id_to_idx[id] for id in latent_ids)
+    latent_syms = Symbol[Symbol(id.value) for id in ids if id in latent_ids]
+
+    for edge in state.semantics.edges
+        edge.edge_type === DAGMakie.Bidirected || continue
+        Graphs.add_vertex!(graph)
+        u = Graphs.nv(graph)
+        Graphs.add_edge!(graph, u, id_to_idx[edge.src])
+        Graphs.add_edge!(graph, u, id_to_idx[edge.dst])
+        push!(latent_indices, u)
+        u_sym = Symbol("__latent_bidirected_", u)
+        node_names[u] = u_sym
+        push!(latent_syms, u_sym)
+    end
+
+    for v_id in state.query.intervention_preview
+        v_idx = id_to_idx[v_id]
+        for parent in copy(Graphs.inneighbors(graph, v_idx))
+            Graphs.rem_edge!(graph, parent, v_idx)
+        end
+    end
+
+    return (;
+        ok = true,
+        reason = "",
+        graph,
+        id_to_idx,
+        ids,
+        node_names,
+        latent_ids,
+        latent_indices,
+        latent_syms,
+        exposure,
+        outcome,
+    )
+end
+
+function _extract_clean_frames(bound, required_ids::Vector{NodeID})
+    col_pos = Dict(id => i for (i, id) in enumerate(bound.ids))
+    clean_cols = Pair{Symbol, Vector{Float64}}[]
+    seen = Set{Symbol}()
+    node_cols = Pair{Symbol, Vector{Float64}}[]
+    for id in required_ids
+        vec_copy = copy(view(bound.matrix, :, col_pos[id]))
+        push!(node_cols, Symbol(id.value) => vec_copy)
+        c = bound.mapped[id]
+        c in seen && continue
+        push!(seen, c)
+        push!(clean_cols, c => vec_copy)
+    end
+    return DataFrames.DataFrame(clean_cols...), DataFrames.DataFrame(node_cols...)
+end
+
+function _match_discrete_level(val::Float64, levels::Vector{Float64})
+    idx = findfirst(==(val), levels)
+    return idx === nothing ? val : levels[idx]
+end
+
 """
     estimate_from_workbench(state::DAGState, df::DataFrame;
         shift_delta=0.5, column_map=Dict(), folds=3,
-        learners_outcome=(:glm,), learners_trt=(:glm,), seed=42)
+        learners_outcome=(:glm,), learners_trt=(:glm,), seed=42,
+        estimator=:lmtp_grid, instrument=nothing, mediator=nothing,
+        nce=nothing, nco=nothing, treat_val=1, control_val=0)
 
-Gate cross-fitted `CausalTargeted.jl` LMTP estimation behind a valid
-`DAGMakie.evaluate_query` / `CausalDynamics.IdentificationResult` certificate.
+Gate `CausalTargeted.jl` estimation behind a valid `CausalDynamics` / `DAGMakie`
+identification certificate. Supports:
+- `:lmtp_grid` (default): backdoor/covariate-adjustment cross-fitted LMTP additive shift
+- `:discrete_lmtp`: backdoor/covariate-adjustment cross-fitted discrete static contrast
+- `:iv_2sls`: `InstrumentalVariableQuery`-certified 2SLS (`run_iv_estimator`)
+- `:frontdoor`: `FrontdoorQuery`-certified frontdoor EIF (`run_frontdoor_estimator`)
+- `:proximal_2sls`: `ProximalQuery`-certified proximal linear bridge (`run_proximal_gformula`)
 
-Refuses estimation (returning `status = :blocked`) when:
-- the total effect is not identified via backdoor or covariate adjustment,
-- the exposure, outcome, or any node in the minimal adjustment set is unmapped,
-- any mapped column contains `Missing` values (silent coercion is forbidden).
+Refuses estimation (returning `status = :blocked`) when identification fails,
+required nodes are unmapped, or any mapped column contains `Missing` values.
 """
 function estimate_from_workbench(
     state::DAGState,
@@ -22,11 +152,57 @@ function estimate_from_workbench(
     learners_outcome = (:glm,),
     learners_trt = (:glm,),
     seed::Int = 42,
+    estimator::Symbol = :lmtp_grid,
+    instrument::Union{Nothing, Symbol} = nothing,
+    mediator::Union{Nothing, Symbol} = nothing,
+    nce::Union{Nothing, Symbol} = nothing,
+    nco::Union{Nothing, Symbol} = nothing,
+    treat_val = 1,
+    control_val = 0,
 )
+    estimator in _WORKBENCH_ESTIMATORS || throw(ArgumentError(
+        "Unsupported estimator :$estimator; choose from $(_WORKBENCH_ESTIMATORS).",
+    ))
     shift_delta isa Bool && throw(ArgumentError("shift_delta must be numeric, not Bool."))
     δ = Float64(shift_delta)
     isfinite(δ) || throw(ArgumentError("shift_delta must be finite."))
     2 <= folds <= DataFrames.nrow(df) || throw(ArgumentError("folds must lie in 2:$(DataFrames.nrow(df))."))
+    (treat_val isa Bool || control_val isa Bool) &&
+        throw(ArgumentError("treat_val and control_val must be numeric, not Bool."))
+    t_val = Float64(treat_val)
+    c_val = Float64(control_val)
+    (isfinite(t_val) && isfinite(c_val)) ||
+        throw(ArgumentError("treat_val and control_val must be finite."))
+
+    if estimator in (:lmtp_grid, :discrete_lmtp)
+        return _estimate_backdoor_workbench(
+            state, df;
+            estimator, δ, column_map, folds, learners_outcome, learners_trt, seed,
+            t_val, c_val,
+        )
+    elseif estimator === :iv_2sls
+        return _estimate_iv_workbench(state, df; column_map, instrument)
+    elseif estimator === :frontdoor
+        return _estimate_frontdoor_workbench(state, df; column_map, mediator)
+    else
+        return _estimate_proximal_workbench(state, df; column_map, nce, nco, t_val, c_val)
+    end
+end
+
+function _estimate_backdoor_workbench(
+    state::DAGState,
+    df::DataFrames.DataFrame;
+    estimator::Symbol,
+    δ::Float64,
+    column_map::AbstractDict,
+    folds::Int,
+    learners_outcome,
+    learners_trt,
+    seed::Int,
+    t_val::Float64,
+    c_val::Float64,
+)
+    delta_out = estimator === :lmtp_grid ? δ : nothing
 
     # 1. Certificate gate: require a valid backdoor / covariate-adjustment identification
     q = DAGMakie.evaluate_query(state)
@@ -34,21 +210,9 @@ function estimate_from_workbench(
         reason = isempty(q.diagnostics) ?
             "Estimation blocked: effect is not identified via backdoor or covariate adjustment (status=$(q.status), strategy=$(q.strategy))." :
             "Estimation blocked: " * join(q.diagnostics, " ")
-        return (;
-            status = :blocked,
-            reason,
-            strategy = q.strategy,
-            certificate = q.certificate,
-            missing_nodes = String[],
-            adjustment_cols = Symbol[],
-            shift_delta = δ,
-            estimate = nothing,
-            se = nothing,
-            ci_low = nothing,
-            ci_high = nothing,
-            relative_ess = nothing,
-            positivity_warning = false,
-            code = "",
+        return _blocked_estimation_result(;
+            reason, strategy = q.strategy, certificate = q.certificate,
+            shift_delta = delta_out, estimator,
         )
     end
 
@@ -62,63 +226,81 @@ function estimate_from_workbench(
     missing_ids = [id for id in required_ids if !haskey(bound.mapped, id)]
     if !isempty(missing_ids)
         missing_names = [state.semantics.nodes[id].label for id in missing_ids]
-        return (;
-            status = :blocked,
+        return _blocked_estimation_result(;
             reason = "Estimation blocked: required variable(s) not mapped in dataset: " * join(missing_names, ", ") * ".",
-            strategy = q.strategy,
-            certificate = q.certificate,
+            strategy = q.strategy, certificate = q.certificate,
             missing_nodes = [id.value for id in missing_ids],
-            adjustment_cols = Symbol[],
-            shift_delta = δ,
-            estimate = nothing,
-            se = nothing,
-            ci_low = nothing,
-            ci_high = nothing,
-            relative_ess = nothing,
-            positivity_warning = false,
-            code = "",
+            shift_delta = delta_out, estimator,
         )
     end
 
     trt_col = bound.mapped[exp_id]
     out_col = bound.mapped[out_id]
     adj_cols = Symbol[bound.mapped[id] for id in adj_ids]
+    clean_df, _ = _extract_clean_frames(bound, required_ids)
 
-    # Build a clean Float64 DataFrame from the validated bound columns only
-    clean_cols = Pair{Symbol, Vector{Float64}}[]
-    seen = Set{Symbol}()
-    col_pos = Dict(id => i for (i, id) in enumerate(bound.ids))
-    for id in required_ids
-        c = bound.mapped[id]
-        c in seen && continue
-        push!(seen, c)
-        push!(clean_cols, c => copy(view(bound.matrix, :, col_pos[id])))
-    end
-    clean_df = DataFrames.DataFrame(clean_cols...)
-
-    # 3. Screen positivity / relative ESS via CausalTargeted.screen_feasible_additive_shifts
     a_vals = clean_df[!, trt_col]
     sd_a = std(a_vals)
     L, U = extrema(a_vals)
     if !(sd_a > 0 && U > L)
-        return (;
-            status = :blocked,
+        return _blocked_estimation_result(;
             reason = "Estimation blocked: exposure column :$trt_col has zero variation.",
+            strategy = q.strategy, certificate = q.certificate,
+            adjustment_cols = adj_cols, shift_delta = delta_out, estimator,
+        )
+    end
+
+    if estimator === :discrete_lmtp
+        levels_obs = sort!(unique(a_vals))
+        if length(levels_obs) > 12
+            return _blocked_estimation_result(;
+                reason = "Estimation blocked: discrete_lmtp requires a discrete exposure with at most 12 distinct values (got $(length(levels_obs))).",
+                strategy = q.strategy, certificate = q.certificate,
+                adjustment_cols = adj_cols, shift_delta = nothing, estimator,
+            )
+        end
+        arm_hi = _match_discrete_level(t_val, levels_obs)
+        arm_ref = _match_discrete_level(c_val, levels_obs)
+        levels_vec = sort!(unique(vcat(levels_obs, [arm_hi, arm_ref])))
+        res = CausalTargeted.run_discrete_lmtp_contrast(
+            clean_df, trt_col, out_col;
+            arm_hi = arm_hi,
+            arm_ref = arm_ref,
+            levels = levels_vec,
+            baseline = adj_cols,
+            folds = folds,
+            rng = Random.MersenneTwister(seed),
+            learners_outcome = learners_outcome,
+            learners_trt = learners_trt,
+            weight_truncation = false,
+        )
+        positivity_warning = !res.positivity.ok || !isfinite(res.se)
+        code = _to_discrete_lmtp_code(
+            trt_col, out_col, adj_cols, arm_hi, arm_ref, levels_vec;
+            folds, learners_outcome, learners_trt, seed,
+        )
+        return (;
+            status = :estimated,
+            estimator,
+            reason = positivity_warning ?
+                "Positivity warning: discrete arm support is incomplete under $(q.strategy); SE/CI unavailable." :
+                "Estimated discrete contrast under validated $(q.strategy) certificate.",
             strategy = q.strategy,
             certificate = q.certificate,
             missing_nodes = String[],
             adjustment_cols = adj_cols,
-            shift_delta = δ,
-            estimate = nothing,
-            se = nothing,
-            ci_low = nothing,
-            ci_high = nothing,
+            shift_delta = nothing,
+            estimate = Float64(res.estimate),
+            se = Float64(res.se),
+            ci_low = Float64(res.lower),
+            ci_high = Float64(res.upper),
             relative_ess = nothing,
-            positivity_warning = false,
-            code = "",
+            positivity_warning,
+            code,
         )
     end
 
+    # 3. Screen positivity / relative ESS via CausalTargeted.screen_feasible_additive_shifts
     feas_pol = CausalTargeted.feasible_additive_shift_policy(L, U; sd_scale = 1.0)
     rel_ess = if !iszero(δ)
         screen = CausalTargeted.screen_feasible_additive_shifts(
@@ -163,6 +345,7 @@ function estimate_from_workbench(
 
     return (;
         status = :estimated,
+        estimator,
         reason = positivity_warning ?
             "Positivity warning: relative ESS is low ($(isnan(rel_ess) ? "NaN" : round(rel_ess; digits = 3))); interpret shifted estimate cautiously." :
             "Estimated under validated $(q.strategy) certificate.",
@@ -179,6 +362,419 @@ function estimate_from_workbench(
         positivity_warning,
         code,
     )
+end
+
+function _estimate_iv_workbench(
+    state::DAGState,
+    df::DataFrames.DataFrame;
+    column_map::AbstractDict,
+    instrument::Union{Nothing, Symbol},
+)
+    cd = _build_causal_dynamics_graph(state)
+    cd.ok || return _blocked_estimation_result(;
+        reason = "Estimation blocked: " * cd.reason,
+        strategy = :instrumental_variable,
+        estimator = :iv_2sls,
+    )
+
+    exp_id = cd.exposure
+    out_id = cd.outcome
+    cond_ids = collect(state.query.conditioning)
+    cond_set = Set{Int}(cd.id_to_idx[id] for id in cond_ids)
+    x_idx = cd.id_to_idx[exp_id]
+    y_idx = cd.id_to_idx[out_id]
+
+    inst_id = if instrument === nothing
+        cand = [
+            v for v in CausalDynamics.find_instruments(cd.graph, x_idx, y_idx; conditioning = cond_set)
+            if !(v in cd.latent_indices) && v <= length(cd.ids)
+        ]
+        isempty(cand) ? nothing : cd.ids[first(sort!(cand))]
+    else
+        _resolve_workbench_node(state, instrument)
+    end
+
+    if inst_id === nothing
+        msg = instrument === nothing ?
+            "Estimation blocked: no valid observed instrumental variable found in the graph." :
+            "Estimation blocked: instrument :$instrument is not a node in the graph."
+        return _blocked_estimation_result(;
+            reason = msg, strategy = :instrumental_variable, estimator = :iv_2sls,
+        )
+    end
+    if inst_id in cd.latent_ids
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: instrument $(inst_id.value) is marked latent.",
+            strategy = :instrumental_variable, estimator = :iv_2sls,
+        )
+    end
+
+    exp_sym = Symbol(exp_id.value)
+    out_sym = Symbol(out_id.value)
+    inst_sym = Symbol(inst_id.value)
+    cond_syms = Symbol[Symbol(id.value) for id in cond_ids]
+
+    iv_query = CausalDynamics.InstrumentalVariableQuery(
+        exp_sym, out_sym;
+        instrument = inst_sym,
+        conditioning = isempty(cond_syms) ? nothing : cond_syms,
+    )
+    cert = CausalDynamics.identify(cd.graph, iv_query; node_names = cd.node_names)
+    if !(cert.identifiable && cert.identification_status === :identified && cert.strategy === :instrumental_variable)
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: :$inst_sym is not a valid instrumental variable for $exp_sym -> $out_sym.",
+            strategy = cert.strategy, certificate = cert, estimator = :iv_2sls,
+        )
+    end
+
+    bound = bind_data_columns(state, df; column_map)
+    required_ids = vcat([exp_id, out_id, inst_id], cond_ids)
+    missing_ids = [id for id in required_ids if !haskey(bound.mapped, id)]
+    if !isempty(missing_ids)
+        missing_names = [state.semantics.nodes[id].label for id in missing_ids]
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: required variable(s) not mapped in dataset: " * join(missing_names, ", ") * ".",
+            strategy = cert.strategy, certificate = cert,
+            missing_nodes = [id.value for id in missing_ids], estimator = :iv_2sls,
+        )
+    end
+
+    trt_col = bound.mapped[exp_id]
+    out_col = bound.mapped[out_id]
+    inst_col = bound.mapped[inst_id]
+    adj_cols = Symbol[bound.mapped[id] for id in cond_ids]
+    _, est_df = _extract_clean_frames(bound, required_ids)
+
+    if std(est_df[!, exp_sym]) == 0.0 || std(est_df[!, inst_sym]) == 0.0
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: exposure or instrument has zero variance.",
+            strategy = cert.strategy, certificate = cert,
+            adjustment_cols = adj_cols, estimator = :iv_2sls,
+        )
+    end
+
+    res = CausalTargeted.run_iv_estimator(
+        est_df, out_sym, exp_sym, inst_sym;
+        covariates = cond_syms,
+        identification = cert,
+    )
+    code = _to_iv_code(out_col, trt_col, inst_col, adj_cols)
+    reason = res.weak_instrument_warning ?
+        "Estimated via 2SLS under validated instrumental-variable certificate (weak instrument warning: first_stage_f=$(round(res.first_stage_f; digits = 2)) < 10)." :
+        "Estimated via 2SLS under validated instrumental-variable certificate."
+
+    return (;
+        status = :estimated,
+        estimator = :iv_2sls,
+        reason,
+        strategy = cert.strategy,
+        certificate = cert,
+        missing_nodes = String[],
+        adjustment_cols = adj_cols,
+        shift_delta = nothing,
+        estimate = Float64(res.estimate),
+        se = Float64(res.se),
+        ci_low = Float64(res.ci_lower),
+        ci_high = Float64(res.ci_upper),
+        relative_ess = nothing,
+        positivity_warning = false,
+        code,
+    )
+end
+
+function _estimate_frontdoor_workbench(
+    state::DAGState,
+    df::DataFrames.DataFrame;
+    column_map::AbstractDict,
+    mediator::Union{Nothing, Symbol},
+)
+    cd = _build_causal_dynamics_graph(state)
+    cd.ok || return _blocked_estimation_result(;
+        reason = "Estimation blocked: " * cd.reason,
+        strategy = :frontdoor,
+        estimator = :frontdoor,
+    )
+
+    exp_id = cd.exposure
+    out_id = cd.outcome
+    cond_ids = collect(state.query.conditioning)
+    x_idx = cd.id_to_idx[exp_id]
+    y_idx = cd.id_to_idx[out_id]
+
+    med_id = if mediator === nothing
+        cand = CausalDynamics.find_min_frontdoor_adjustment_set(cd.graph, x_idx, y_idx)
+        if cand !== nothing && length(cand) == 1 && !(only(cand) in cd.latent_indices) && only(cand) <= length(cd.ids)
+            cd.ids[only(cand)]
+        else
+            singletons = [
+                only(m_set) for m_set in CausalDynamics.find_frontdoor_mediators(cd.graph, x_idx, y_idx)
+                if length(m_set) == 1 && !(only(m_set) in cd.latent_indices) && only(m_set) <= length(cd.ids)
+            ]
+            isempty(singletons) ? nothing : cd.ids[first(sort!(singletons))]
+        end
+    else
+        _resolve_workbench_node(state, mediator)
+    end
+
+    if med_id === nothing
+        msg = mediator === nothing ?
+            "Estimation blocked: no valid observed singleton frontdoor mediator found in the graph." :
+            "Estimation blocked: mediator :$mediator is not a node in the graph."
+        return _blocked_estimation_result(;
+            reason = msg, strategy = :frontdoor, estimator = :frontdoor,
+        )
+    end
+    if med_id in cd.latent_ids
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: mediator $(med_id.value) is marked latent.",
+            strategy = :frontdoor, estimator = :frontdoor,
+        )
+    end
+
+    exp_sym = Symbol(exp_id.value)
+    out_sym = Symbol(out_id.value)
+    med_sym = Symbol(med_id.value)
+    cond_syms = Symbol[Symbol(id.value) for id in cond_ids]
+
+    fd_query = CausalDynamics.FrontdoorQuery(exp_sym, out_sym; mediators = [med_sym])
+    cert = CausalDynamics.identify(cd.graph, fd_query; node_names = cd.node_names)
+    med_verified = cert.identifiable &&
+        cert.identification_status === :identified &&
+        cert.strategy === :frontdoor &&
+        (med_sym in Symbol.(cert.mediators))
+    if !med_verified
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: :$med_sym does not satisfy Pearl's frontdoor criterion for $exp_sym -> $out_sym.",
+            strategy = cert.strategy, certificate = cert, estimator = :frontdoor,
+        )
+    end
+
+    bound = bind_data_columns(state, df; column_map)
+    required_ids = vcat([exp_id, out_id, med_id], cond_ids)
+    missing_ids = [id for id in required_ids if !haskey(bound.mapped, id)]
+    if !isempty(missing_ids)
+        missing_names = [state.semantics.nodes[id].label for id in missing_ids]
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: required variable(s) not mapped in dataset: " * join(missing_names, ", ") * ".",
+            strategy = cert.strategy, certificate = cert,
+            missing_nodes = [id.value for id in missing_ids], estimator = :frontdoor,
+        )
+    end
+
+    trt_col = bound.mapped[exp_id]
+    out_col = bound.mapped[out_id]
+    med_col = bound.mapped[med_id]
+    adj_cols = Symbol[bound.mapped[id] for id in cond_ids]
+    _, est_df = _extract_clean_frames(bound, required_ids)
+
+    if std(est_df[!, exp_sym]) == 0.0 || std(est_df[!, med_sym]) == 0.0
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: exposure or mediator has zero variance.",
+            strategy = cert.strategy, certificate = cert,
+            adjustment_cols = adj_cols, estimator = :frontdoor,
+        )
+    end
+
+    res = CausalTargeted.run_frontdoor_estimator(
+        est_df, out_sym, exp_sym, med_sym;
+        covariates = cond_syms,
+        identification = cert,
+    )
+    code = _to_frontdoor_code(out_col, trt_col, med_col, adj_cols)
+
+    return (;
+        status = :estimated,
+        estimator = :frontdoor,
+        reason = "Estimated via frontdoor EIF under validated frontdoor certificate.",
+        strategy = cert.strategy,
+        certificate = cert,
+        missing_nodes = String[],
+        adjustment_cols = adj_cols,
+        shift_delta = nothing,
+        estimate = Float64(res.estimate),
+        se = Float64(res.se),
+        ci_low = Float64(res.ci_lower),
+        ci_high = Float64(res.ci_upper),
+        relative_ess = nothing,
+        positivity_warning = false,
+        code,
+    )
+end
+
+function _estimate_proximal_workbench(
+    state::DAGState,
+    df::DataFrames.DataFrame;
+    column_map::AbstractDict,
+    nce::Union{Nothing, Symbol},
+    nco::Union{Nothing, Symbol},
+    t_val::Float64,
+    c_val::Float64,
+)
+    cd = _build_causal_dynamics_graph(state)
+    cd.ok || return _blocked_estimation_result(;
+        reason = "Estimation blocked: " * cd.reason,
+        strategy = :proximal_bridge,
+        estimator = :proximal_2sls,
+    )
+
+    if nce === nothing || nco === nothing
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: proximal_2sls requires both nce and nco node symbols.",
+            strategy = :proximal_bridge, estimator = :proximal_2sls,
+        )
+    end
+
+    exp_id = cd.exposure
+    out_id = cd.outcome
+    cond_ids = collect(state.query.conditioning)
+    nce_id = _resolve_workbench_node(state, nce)
+    nco_id = _resolve_workbench_node(state, nco)
+
+    if nce_id === nothing || nco_id === nothing
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: nce (:$nce) or nco (:$nco) is not a node in the graph.",
+            strategy = :proximal_bridge, estimator = :proximal_2sls,
+        )
+    end
+    if nce_id in cd.latent_ids || nco_id in cd.latent_ids
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: negative controls nce and nco must be observed nodes.",
+            strategy = :proximal_bridge, estimator = :proximal_2sls,
+        )
+    end
+    core_ids = [exp_id, out_id, nce_id, nco_id]
+    if length(unique(core_ids)) < 4 || !isdisjoint(Set(core_ids), Set(cond_ids))
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: treatment, outcome, nce, nco, and conditioning covariates must be distinct nodes.",
+            strategy = :proximal_bridge, estimator = :proximal_2sls,
+        )
+    end
+
+    exp_sym = Symbol(exp_id.value)
+    out_sym = Symbol(out_id.value)
+    nce_sym = Symbol(nce_id.value)
+    nco_sym = Symbol(nco_id.value)
+    cond_syms = Symbol[Symbol(id.value) for id in cond_ids]
+
+    pq = CausalDynamics.ProximalQuery(
+        exp_sym, out_sym, nce_sym, nco_sym;
+        covariates = isempty(cond_syms) ? nothing : cond_syms,
+        latent = isempty(cd.latent_syms) ? nothing : cd.latent_syms,
+    )
+    cert = CausalDynamics.identify(cd.graph, pq; node_names = cd.node_names)
+    if !(cert.identifiable && cert.identification_status === :identified && cert.strategy === :proximal_bridge)
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: proximal identification criteria failed (" * join(string.(cert.assumptions), ", ") * ").",
+            strategy = cert.strategy, certificate = cert, estimator = :proximal_2sls,
+        )
+    end
+
+    bound = bind_data_columns(state, df; column_map)
+    required_ids = vcat(core_ids, cond_ids)
+    missing_ids = [id for id in required_ids if !haskey(bound.mapped, id)]
+    if !isempty(missing_ids)
+        missing_names = [state.semantics.nodes[id].label for id in missing_ids]
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: required variable(s) not mapped in dataset: " * join(missing_names, ", ") * ".",
+            strategy = cert.strategy, certificate = cert,
+            missing_nodes = [id.value for id in missing_ids], estimator = :proximal_2sls,
+        )
+    end
+
+    trt_col = bound.mapped[exp_id]
+    out_col = bound.mapped[out_id]
+    nce_col = bound.mapped[nce_id]
+    nco_col = bound.mapped[nco_id]
+    adj_cols = Symbol[bound.mapped[id] for id in cond_ids]
+    _, est_df = _extract_clean_frames(bound, required_ids)
+
+    res = CausalTargeted.run_proximal_gformula(
+        est_df, out_sym, exp_sym, nce_sym, nco_sym;
+        covariates = cond_syms,
+        treat_val = t_val,
+        control_val = c_val,
+        identification = cert,
+    )
+    code = _to_proximal_code(out_col, trt_col, nce_col, nco_col, adj_cols, t_val, c_val)
+
+    return (;
+        status = :estimated,
+        estimator = :proximal_2sls,
+        reason = "Estimated via proximal 2SLS linear bridge under validated proximal certificate.",
+        strategy = cert.strategy,
+        certificate = cert,
+        missing_nodes = String[],
+        adjustment_cols = adj_cols,
+        shift_delta = nothing,
+        estimate = Float64(res.estimate),
+        se = Float64(res.se),
+        ci_low = Float64(res.ci_lower),
+        ci_high = Float64(res.ci_upper),
+        relative_ess = nothing,
+        positivity_warning = false,
+        code,
+    )
+end
+
+function _to_discrete_lmtp_code(
+    trt::Symbol, outcome::Symbol, baseline::Vector{Symbol},
+    arm_hi, arm_ref, levels::Vector{Float64};
+    folds::Int, learners_outcome, learners_trt, seed::Int,
+)
+    io = IOBuffer()
+    println(io, "using CausalTargeted, DataFrames, Random")
+    println(io)
+    println(io, "result = run_discrete_lmtp_contrast(")
+    println(io, "    df, ", repr(trt), ", ", repr(outcome), ";")
+    println(io, "    arm_hi = ", repr(arm_hi), ",")
+    println(io, "    arm_ref = ", repr(arm_ref), ",")
+    println(io, "    levels = ", repr(levels), ",")
+    println(io, "    baseline = ", repr(baseline), ",")
+    println(io, "    folds = ", folds, ",")
+    println(io, "    learners_outcome = ", repr(learners_outcome), ",")
+    println(io, "    learners_trt = ", repr(learners_trt), ",")
+    println(io, "    weight_truncation = false,")
+    println(io, "    rng = MersenneTwister(", seed, "),")
+    println(io, ")")
+    return String(take!(io))
+end
+
+function _to_iv_code(outcome::Symbol, trt::Symbol, instrument::Symbol, covariates::Vector{Symbol})
+    io = IOBuffer()
+    println(io, "using CausalTargeted, DataFrames")
+    println(io)
+    println(io, "result = run_iv_estimator(")
+    println(io, "    df, ", repr(outcome), ", ", repr(trt), ", ", repr(instrument), ";")
+    println(io, "    covariates = ", repr(covariates), ",")
+    println(io, ")")
+    return String(take!(io))
+end
+
+function _to_frontdoor_code(outcome::Symbol, trt::Symbol, mediator::Symbol, covariates::Vector{Symbol})
+    io = IOBuffer()
+    println(io, "using CausalTargeted, DataFrames")
+    println(io)
+    println(io, "result = run_frontdoor_estimator(")
+    println(io, "    df, ", repr(outcome), ", ", repr(trt), ", ", repr(mediator), ";")
+    println(io, "    covariates = ", repr(covariates), ",")
+    println(io, ")")
+    return String(take!(io))
+end
+
+function _to_proximal_code(
+    outcome::Symbol, trt::Symbol, nce::Symbol, nco::Symbol,
+    covariates::Vector{Symbol}, treat_val::Float64, control_val::Float64,
+)
+    io = IOBuffer()
+    println(io, "using CausalTargeted, DataFrames")
+    println(io)
+    println(io, "result = run_proximal_gformula(")
+    println(io, "    df, ", repr(outcome), ", ", repr(trt), ", ", repr(nce), ", ", repr(nco), ";")
+    println(io, "    covariates = ", repr(covariates), ",")
+    println(io, "    treat_val = ", repr(treat_val), ",")
+    println(io, "    control_val = ", repr(control_val), ",")
+    println(io, ")")
+    return String(take!(io))
 end
 
 """

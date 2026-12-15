@@ -522,14 +522,149 @@ function _rebind_design_target(binding, target_obj)
     )
 end
 
+function _design_aware_visit_means(
+    sc,
+    design::Symbol,
+    budget_mode::Symbol,
+    method::Symbol,
+    level::Float64,
+)
+    n, visits = size(sc.mask.observed)
+    variance_method = design === :common_panel ? :single_selection_panel : :srswor_fpc
+    alpha = 1.0 - level
+
+    estimates = Vector{Float64}(undef, visits)
+    se = Vector{Float64}(undef, visits)
+    ci_lower = Vector{Float64}(undef, visits)
+    ci_upper = Vector{Float64}(undef, visits)
+    ess = Vector{Float64}(undef, visits)
+    max_weight = Vector{Float64}(undef, visits)
+    contributing = Vector{Int}(undef, visits)
+
+    use_ppi = method in (:va_ppi_f, :va_ppi_m) && !isempty(sc.predictions)
+
+    for t in 1:visits
+        obs_t = view(sc.mask.observed, :, t)
+        m_t = count(obs_t)
+        if m_t < 2
+            return (;
+                design,
+                status = :blocked,
+                variance_method = nothing,
+                reason = "Design-aware variance requires at least 2 observed subjects at visit $t (got $m_t).",
+                realised_followup_cost = sc.realised_followup_cost,
+                expected_pairs_between_followups = sc.expected_pairs_between_followups,
+                mar_violated = sc.mar_violated,
+                estimates = nothing,
+                se = nothing,
+                ci_lower = nothing,
+                ci_upper = nothing,
+                ess = nothing,
+                max_weight = nothing,
+                contributing = nothing,
+                empirical_coverage = nothing,
+                payload = nothing,
+            )
+        end
+
+        y_col = sc.data[!, sc.outcomes[t]]
+        y_obs = Float64[Float64(y_col[i]) for i in 1:n if obs_t[i]]
+        pred_all = use_ppi ? Float64.(sc.data[!, sc.predictions[t]]) : zeros(Float64, n)
+        pred_obs = pred_all[obs_t]
+        p_t = Float64.(sc.data[!, sc.probabilities[t]])
+
+        if budget_mode === :expected
+            any(p -> !(0.0 < p <= 1.0), p_t) && return (;
+                design,
+                status = :blocked,
+                variance_method = nothing,
+                reason = "Design-aware Bernoulli panel variance requires positive recording probabilities at visit $t.",
+                realised_followup_cost = sc.realised_followup_cost,
+                expected_pairs_between_followups = sc.expected_pairs_between_followups,
+                mar_violated = sc.mar_violated,
+                estimates = nothing,
+                se = nothing,
+                ci_lower = nothing,
+                ci_upper = nothing,
+                ess = nothing,
+                max_weight = nothing,
+                contributing = nothing,
+                empirical_coverage = nothing,
+                payload = nothing,
+            )
+            w_raw = Float64[obs_t[i] ? 1.0 / p_t[i] : 0.0 for i in 1:n]
+            w_mean = mean(w_raw)
+            w_norm = w_raw ./ w_mean
+            y_fill = Float64[obs_t[i] ? Float64(y_col[i]) : 0.0 for i in 1:n]
+            λ = (use_ppi && m_t < n && var(pred_obs) > 1e-12) ?
+                cov(y_obs, pred_obs) / var(pred_obs) : 0.0
+            pred_bar = mean(pred_all)
+            est_t = λ * pred_bar + mean(w_norm .* (y_fill .- λ .* pred_all))
+            pred_dev = pred_all .- pred_bar
+            ϕ = λ .* pred_dev .+ w_norm .* ((y_fill .- est_t) .- λ .* pred_dev)
+            var_t = sum(abs2, ϕ) / (n * (n - 1))
+            w_pos = w_norm[obs_t]
+            sum_w = sum(w_pos)
+            sum_w2 = sum(abs2, w_pos)
+            ess[t] = sum_w2 > 0.0 ? (sum_w^2) / sum_w2 : 0.0
+            max_weight[t] = maximum(w_pos)
+        else
+            # Exact-budget SRSWOR of size m_t out of n (finite-population FPC 1 - m_t / n)
+            λ = (use_ppi && m_t < n && var(pred_obs) > 1e-12) ?
+                cov(y_obs, pred_obs) / var(pred_obs) : 0.0
+            est_t = mean(y_obs) - λ * (mean(pred_obs) - mean(pred_all))
+            resid_obs = y_obs .- λ .* pred_obs
+            s2_t = var(resid_obs; corrected = true)
+            var_t = (1.0 - m_t / n) * s2_t / m_t
+            ess[t] = Float64(m_t)
+            max_weight[t] = n / m_t
+        end
+
+        se_t = sqrt(max(0.0, var_t))
+        lwr_t, upr_t = CausalTargeted.wald_ci(est_t, se_t; alpha)
+        estimates[t] = est_t
+        se[t] = se_t
+        ci_lower[t] = lwr_t
+        ci_upper[t] = upr_t
+        contributing[t] = m_t
+    end
+
+    return (;
+        design,
+        status = :ok,
+        variance_method,
+        reason = nothing,
+        realised_followup_cost = sc.realised_followup_cost,
+        expected_pairs_between_followups = sc.expected_pairs_between_followups,
+        mar_violated = sc.mar_violated,
+        estimates,
+        se,
+        ci_lower,
+        ci_upper,
+        ess,
+        max_weight,
+        contributing,
+        empirical_coverage = nothing,
+        payload = nothing,
+    )
+end
+
 """
     compare_observation_designs(sim; method=:va_ppi_f, level=0.95, correction=:none,
-        target=:visit_means, from=2, to=3)
+        target=:visit_means, from=2, to=3, design_aware=false)
 
-Compare single-cohort estimation across all scenarios in `sim`. Scenarios with
-`inference_supported == false` (such as `:common_panel` or `:exact` budget
-mode) are never weighted with visit-wise estimators and instead return
-`status = :blocked` with `estimates = nothing` and the blocking reason.
+Compare single-cohort estimation across all scenarios in `sim`. When
+`design_aware = false` (default), scenarios with `inference_supported == false`
+(such as `:common_panel` or `:exact` budget mode) are never weighted with
+visit-wise estimators and instead return `status = :blocked` with
+`estimates = nothing` and the blocking reason.
+
+When `design_aware = true` and `target === :visit_means`:
+- `:random_per_visit` with `budget_mode === :exact` uses the finite-population
+  SRSWOR variance with FPC ``1 - m / n`` (`variance_method = :srswor_fpc`).
+- `:common_panel` uses single-selection panel variance (`variance_method =
+  :single_selection_panel`), with FPC ``1 - m / n`` for `budget_mode === :exact`
+  or Bernoulli IPW panel variance for `budget_mode === :expected`.
 
 Supported `target` values are `:visit_means` (`VisitMeans()`, default),
 `:pair_transition` (`VisitPairTransition(from, to)`), and
@@ -549,6 +684,7 @@ function compare_observation_designs(
     target::Symbol = :visit_means,
     from::Int = 2,
     to::Int = 3,
+    design_aware::Bool = false,
 )
     method in _OBSERVATION_METHODS ||
         throw(ArgumentError("Unsupported method :$method; choose from $(_OBSERVATION_METHODS)."))
@@ -560,9 +696,15 @@ function compare_observation_designs(
     results = Dict{Symbol, NamedTuple}()
     for (design, sc) in sim.scenarios
         if !sc.inference_supported
+            if design_aware && target === :visit_means &&
+                    (design === :common_panel || (design === :random_per_visit && sim.budget_mode === :exact))
+                results[design] = _design_aware_visit_means(sc, design, sim.budget_mode, method, level)
+                continue
+            end
             results[design] = (;
                 design,
                 status = :blocked,
+                variance_method = nothing,
                 reason = sc.note,
                 realised_followup_cost = sc.realised_followup_cost,
                 expected_pairs_between_followups = sc.expected_pairs_between_followups,
@@ -587,6 +729,7 @@ function compare_observation_designs(
             results[design] = (;
                 design,
                 status = :failed,
+                variance_method = nothing,
                 reason = payload.error,
                 realised_followup_cost = sc.realised_followup_cost,
                 expected_pairs_between_followups = sc.expected_pairs_between_followups,
@@ -605,6 +748,7 @@ function compare_observation_designs(
             results[design] = (;
                 design,
                 status = :ok,
+                variance_method = :influence_function,
                 reason = nothing,
                 realised_followup_cost = sc.realised_followup_cost,
                 expected_pairs_between_followups = sc.expected_pairs_between_followups,
@@ -627,6 +771,7 @@ function compare_observation_designs(
         level,
         correction,
         target,
+        design_aware,
         times = sim.times,
         truth,
         scenarios = results,
