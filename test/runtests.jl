@@ -16,6 +16,9 @@ import Bonito
     include("test_observation_panel.jl")
     include("test_observation_analysis.jl")
     include("test_observation_estimation.jl")
+    include("test_observation_designs.jl")
+    include("test_observation_export.jl")
+    include("test_mcp_observations.jl")
     # Classic treatment-confounder feedback: A_t -> L_{t+1}, L_t -> A_t, L_t -> Y_t, A_t -> Y_{t+1}
     state = DAGState(; graph_kind = :digraph)
     apply_command!(state, AddNode(NodeID("G"), "Genotype"; position = (0.0, 3.0),
@@ -992,8 +995,8 @@ import Bonito
             list_resp = call_rpc("tools/list", Dict{String, Any}(), 2)
             tools = list_resp["result"]["tools"]
             schemas = mcp_tool_schemas()
-            @test length(tools) == 16
-            @test length(schemas) == 16
+            @test length(tools) == 18
+            @test length(schemas) == 18
             for t in tools
                 @test haskey(t, "name") && !isempty(t["name"])
                 @test haskey(t, "description") && !isempty(t["description"])

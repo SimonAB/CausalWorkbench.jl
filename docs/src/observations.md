@@ -188,3 +188,83 @@ must be conditionally centred at its population root. See
 The [validation study](https://github.com/SimonAB/causal-dynamics-book/blob/main/scripts/stress_harness/PPI_VALIDATION.md)
 found finite-sample bias with miscalibrated scores even under correct
 recording probabilities. Treat this option as experimental.
+
+### Compare measurement designs under a budget
+
+Before collecting records, compare how alternative testing schedules allocate
+reference tests across visits. Consider ``n = 100`` animals observed over
+``5`` scheduled visits, where baseline (``t = 0``) is recorded in every animal
+and a budget of ``200`` additional reference tests is distributed across the
+four follow-ups:
+
+- **Independent random panels** select an expected ``50`` animals independently
+  at each follow-up, yielding ``25`` expected paired reference results between
+  any two follow-up visits.
+- **A common panel** selects ``50`` animals once and retests the same panel at
+  all follow-ups, yielding ``50`` paired results but no newly sampled animals
+  after the first follow-up. Because panel membership is set by a single
+  selection event, subsequent testing is deterministic given the first draw;
+  `CausalWorkbench` blocks repeated visit-wise inverse-probability weighting for
+  this design because its inclusion probability belongs to the sampled panel as
+  a whole rather than independent visit-wise draws.
+- **Preferential retesting** increases follow-up testing after a recorded
+  positive, calibrated on an independent pilot so positivity is preserved and
+  realised cost matches the target budget in expectation.
+
+Use `observation_design_summary` to inspect expected counts and pairwise
+overlap before running a simulation. Setting `budget_mode = :exact` models
+sampling a predetermined count without replacement at each follow-up; because
+without-replacement draws induce dependence between subjects, exact-budget
+designs are restricted to design summaries until design-aware variance
+estimation is available. Supported inference uses independent Bernoulli
+recording per subject (`budget_mode = :expected`).
+
+```julia
+using CausalWorkbench
+
+summary = observation_design_summary(; n = 100, visits = 5, budget = 200,
+    budget_mode = :expected)
+sim = simulate_observation_designs(; n = 100, budget = 200, seed = 813,
+    pilot_seed = 913, noise = 0.7, calibration_shift = 0.0,
+    budget_mode = :expected)
+cohort = compare_observation_designs(sim; method = :va_ppi_f, level = 0.95,
+    correction = :none)
+mc = evaluate_observation_designs_mc(; n_reps = 200, n = 100, budget = 200,
+    seed = 813)
+```
+
+`simulate_observation_designs` holds subjects, latent innovations, instrument
+errors, and sampling uniforms constant across comparable scenarios while
+allowing instrument noise, score calibration, and recording dependence
+(including an MNAR scenario as a deliberate violation) to vary independently.
+`compare_observation_designs` returns single-cohort point estimates and
+interval bounds; it never reports an empirical coverage rate for a single
+cohort or an unsupported design, because coverage, bias, and RMSE are
+properties of repeated sampling. Use `evaluate_observation_designs_mc` to
+report repeated-simulation bias, RMSE, empirical coverage, Monte Carlo
+uncertainty, and failed-fit counts.
+
+### Export offline widgets and read-only MCP summaries
+
+Embed precomputed synthetic comparisons in static Quarto pages or reports with
+`export_observation_widget` and `write_observation_widget`:
+
+```julia
+html = export_observation_widget(scenarios; title = "Longitudinal surveillance",
+    seed = 813)
+write_observation_widget("observation_widget.html", scenarios;
+    title = "Longitudinal surveillance", seed = 813)
+```
+
+The exported HTML displays the available synthetic scenarios and method choices,
+disables controls that require a live Julia session, and includes reproducible
+Julia source carrying model times, column mappings, masks, assumptions, seed,
+package versions, and the requested method.
+
+For automated inspection in a local session, attach a validated binding via
+`WorkbenchAgentSession(; observation_binding = bound)` to expose the read-only
+MCP tools `observation_support` and `observation_estimate`. Both route through
+the same validated observation pipeline as `observation_payload` and return
+aggregate diagnostics and estimates only. Static widgets, shared rooms, and MCP
+responses enforce a strict privacy boundary: raw subject records, subject
+identifiers, individual influence values, and private file paths are excluded.

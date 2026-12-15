@@ -1,22 +1,27 @@
 # SPDX-License-Identifier: MIT
 
 """
-    WorkbenchAgentSession(state=DAGState(; graph_kind=:digraph); data=nothing)
+    WorkbenchAgentSession(state=DAGState(; graph_kind=:digraph);
+        data=nothing, observation_binding=nothing)
 
 Thread-safe stateful session backing the local JSON-RPC 2.0 / MCP command bus.
 Every mutation passes through `DAGMakie.apply_command!` with atomic validation
-and full undo/redo history.
+and full undo/redo history. Optionally holds a DataFrame `data` and a
+validated `observation_binding` from [`bind_observations`](@ref) for read-only
+aggregate observation inspection.
 """
 mutable struct WorkbenchAgentSession
     state::DAGState
     data::Union{Nothing, DataFrames.DataFrame}
+    observation_binding::Any
     lock::ReentrantLock
 end
 
 WorkbenchAgentSession(
     state::DAGState = DAGState(; graph_kind = :digraph);
     data::Union{Nothing, DataFrames.DataFrame} = nothing,
-) = WorkbenchAgentSession(deepcopy(state), data, ReentrantLock())
+    observation_binding::Any = nothing,
+) = WorkbenchAgentSession(deepcopy(state), data, observation_binding, ReentrantLock())
 
 """
     mcp_tool_schemas() -> Vector{NamedTuple}
@@ -57,6 +62,16 @@ function mcp_tool_schemas()
            inputSchema = Dict("type" => "object")),
         (; name = "estimate", description = "Run certificate-gated CausalTargeted LMTP estimation on the attached DataFrame.",
            inputSchema = Dict("type" => "object")),
+        (; name = "observation_support", description = "Return aggregate observation support, mask counts, eligibility summary, and diagnostics for the attached observation_binding.",
+           inputSchema = Dict("type" => "object", "properties" => Dict())),
+        (; name = "observation_estimate", description = "Run validated longitudinal observation estimation (WOV / VA-PPI) on the attached observation_binding and return aggregate estimates and diagnostics.",
+           inputSchema = Dict("type" => "object", "properties" => Dict(
+               "method" => Dict("type" => "string", "description" => "Estimation method: wov, va_ppi_f, va_ppi_m, dr_va_ppi_f, or dr_va_ppi_m."),
+               "level" => Dict("type" => "number", "description" => "Confidence interval level strictly between 0 and 1."),
+               "correction" => Dict("type" => "string", "description" => "Covariance correction: none, df, or md."),
+               "experimental" => Dict("type" => "boolean", "description" => "Opt-in flag for experimental DR-VA-PPI."),
+               "conditional_means" => Dict("type" => "array", "items" => Dict("type" => "string"), "description" => "External conditional-mean column names per visit for experimental DR-VA-PPI."),
+           ))),
     ]
 end
 
@@ -193,6 +208,61 @@ function _dispatch_tool(session::WorkbenchAgentSession, name::AbstractString, ar
             positivity_warning = est.positivity_warning,
             code = est.code,
         )
+    elseif name == "observation_support"
+        session.observation_binding === nothing &&
+            throw(ArgumentError("No observation_binding attached to this WorkbenchAgentSession."))
+        _is_observation_binding(session.observation_binding) ||
+            throw(ArgumentError("Attached observation_binding is not a valid bind_observations result."))
+        binding = session.observation_binding
+        payload = observation_payload(binding)
+        support = payload.result === nothing ? nothing : payload.result.diagnostics.support
+        return _sanitise_observation_public_payload((;
+            estimation_available = binding.estimation_available,
+            estimation_message = binding.estimation_message,
+            times = collect(Float64, binding.times),
+            id_column = string(binding.id),
+            outcomes = string.(binding.outcomes),
+            predictions = string.(binding.predictions),
+            structurally_observed = collect(Int, binding.structurally_observed),
+            visit_sets = binding.visit_sets,
+            mappings = _observation_mapping_summary(binding),
+            mask_summary = _observation_mask_summary(binding),
+            probabilities = payload.probabilities,
+            eligibility = payload.eligibility,
+            support,
+            diagnostics = payload.diagnostics,
+            package_versions = _observation_package_versions(),
+        ))
+    elseif name == "observation_estimate"
+        session.observation_binding === nothing &&
+            throw(ArgumentError("No observation_binding attached to this WorkbenchAgentSession."))
+        _is_observation_binding(session.observation_binding) ||
+            throw(ArgumentError("Attached observation_binding is not a valid bind_observations result."))
+        m_raw = get(args, "method", nothing)
+        method = Symbol(string(m_raw === nothing ? "wov" : m_raw))
+        l_raw = get(args, "level", nothing)
+        level = Float64(l_raw === nothing ? 0.95 : l_raw)
+        c_raw = get(args, "correction", nothing)
+        correction = Symbol(string(c_raw === nothing ? "none" : c_raw))
+        e_raw = get(args, "experimental", nothing)
+        experimental = Bool(e_raw === nothing ? false : e_raw)
+        cm_raw = get(args, "conditional_means", nothing)
+        cmeans_raw = cm_raw === nothing ? String[] : cm_raw
+        cmeans_raw isa AbstractVector ||
+            throw(ArgumentError("conditional_means must be an array of column names."))
+        conditional_means = Symbol[Symbol(string(c)) for c in cmeans_raw]
+        payload = observation_payload(
+            session.observation_binding;
+            method,
+            level,
+            correction,
+            experimental,
+            conditional_means,
+        )
+        return _sanitise_observation_public_payload((;
+            payload...,
+            package_versions = _observation_package_versions(),
+        ))
     end
     throw(ArgumentError("Unknown workbench tool \"$name\"."))
 end

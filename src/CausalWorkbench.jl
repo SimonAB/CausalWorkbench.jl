@@ -34,6 +34,8 @@ include("observation_estimation.jl")
 include("observation_code.jl")
 include("observation_analysis.jl")
 include("observation_panel.jl")
+include("observation_designs.jl")
+include("observation_export.jl")
 include("quarto_export.jl")
 include("dynamic_panel.jl")
 export DynamicWorkbenchSession, dynamic_model_payload, dynamic_model_command!, dynamic_model_panel, export_dynamic_widget
@@ -50,6 +52,9 @@ export to_temporal_julia_code, workbench_temporal_payload
 export NodeMechanism, ExecutableIntervention, simulate_workbench
 export workbench_simulation_payload
 export bind_observations, observation_payload, to_observation_julia_code
+export observation_design_summary, simulate_observation_designs
+export compare_observation_designs, evaluate_observation_designs_mc
+export export_observation_widget, write_observation_widget
 export bind_data_columns, implied_independences, test_implications
 export estimate_from_workbench, to_estimation_julia_code, workbench_data_payload
 export export_quarto_widget, write_quarto_widget
