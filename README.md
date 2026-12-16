@@ -29,14 +29,14 @@ Interactive causal modelling workbench for [*Causal Dynamics of Complex Systems*
   `observation_payload` and `to_observation_julia_code` for the Julia workflow.
   Descriptive estimation requires CausalTargeted 0.9.2 or later. DR-VA-PPI is
   experimental and requires explicit opt-in.
-- **Data falsification & certified LMTP estimation (`bind_data_columns`,
+- **Data falsification & graph-guided estimation (`bind_data_columns`,
   `implied_independences`, `test_implications`, `estimate_from_workbench`,
   `data_panel`):** CSV upload or `data = df` binding (refusing silent
   `Missing` → `Float64` coercion), automated Fisher-z partial-correlation
   testing of all implied d-separations with Benjamini–Hochberg FDR adjustment,
-  and certificate-gated `CausalTargeted.jl` LMTP estimation with
-  `screen_feasible_additive_shifts` relative-ESS positivity warnings and
-  runnable Julia code export.
+  and a browser selector for additive shifts, discrete contrasts, instrumental
+  variables, frontdoor and proximal estimation through CausalTargeted, plus
+  interventional effects through CausalMediation. Each route exports Julia code.
 - **Zero-server Quarto widgets (`export_quarto_widget`, `write_quarto_widget`):**
   exports self-contained, zero-CDN HTML/SVG/JS widgets with precomputed
   unrollings and sparklines across horizon and shift grids for offline CDCS

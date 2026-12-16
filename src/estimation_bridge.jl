@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 
-const _WORKBENCH_ESTIMATORS = (:lmtp_grid, :discrete_lmtp, :iv_2sls, :frontdoor, :proximal_2sls)
+const _WORKBENCH_ESTIMATORS = (:lmtp_grid, :discrete_lmtp, :iv_2sls, :frontdoor, :proximal_2sls, :mediation)
 
 function _blocked_estimation_result(;
     reason::AbstractString,
@@ -82,13 +82,6 @@ function _build_causal_dynamics_graph(state::DAGState)
         push!(latent_syms, u_sym)
     end
 
-    for v_id in state.query.intervention_preview
-        v_idx = id_to_idx[v_id]
-        for parent in copy(Graphs.inneighbors(graph, v_idx))
-            Graphs.rem_edge!(graph, parent, v_idx)
-        end
-    end
-
     return (;
         ok = true,
         reason = "",
@@ -104,25 +97,18 @@ function _build_causal_dynamics_graph(state::DAGState)
     )
 end
 
-function _extract_clean_frames(bound, required_ids::Vector{NodeID})
+function _estimation_frame(bound, required_ids::Vector{NodeID}; graph_names::Bool = false)
     col_pos = Dict(id => i for (i, id) in enumerate(bound.ids))
-    clean_cols = Pair{Symbol, Vector{Float64}}[]
-    seen = Set{Symbol}()
-    node_cols = Pair{Symbol, Vector{Float64}}[]
-    for id in required_ids
-        vec_copy = copy(view(bound.matrix, :, col_pos[id]))
-        push!(node_cols, Symbol(id.value) => vec_copy)
-        c = bound.mapped[id]
-        c in seen && continue
-        push!(seen, c)
-        push!(clean_cols, c => vec_copy)
-    end
-    return DataFrames.DataFrame(clean_cols...), DataFrames.DataFrame(node_cols...)
+    cols = [
+        (graph_names ? Symbol(id.value) : bound.mapped[id]) =>
+            copy(view(bound.matrix, :, col_pos[id]))
+        for id in required_ids
+    ]
+    return DataFrames.DataFrame(cols; copycols = false)
 end
 
-function _match_discrete_level(val::Float64, levels::Vector{Float64})
-    idx = findfirst(==(val), levels)
-    return idx === nothing ? val : levels[idx]
+function _overlapping_estimation_columns(bound, ids)
+    return !allunique(bound.mapped[id] for id in ids)
 end
 
 """
@@ -132,16 +118,20 @@ end
         estimator=:lmtp_grid, instrument=nothing, mediator=nothing,
         nce=nothing, nco=nothing, treat_val=1, control_val=0)
 
-Gate `CausalTargeted.jl` estimation behind a valid `CausalDynamics` / `DAGMakie`
+Gate `CausalTargeted.jl` and `CausalMediation.jl` estimation behind a valid `CausalDynamics` / `DAGMakie`
 identification certificate. Supports:
 - `:lmtp_grid` (default): backdoor/covariate-adjustment cross-fitted LMTP additive shift
 - `:discrete_lmtp`: backdoor/covariate-adjustment cross-fitted discrete static contrast
 - `:iv_2sls`: `InstrumentalVariableQuery`-certified 2SLS (`run_iv_estimator`)
+- `:mediation`: interventional direct and indirect plug-in estimates for one named mediator
 - `:frontdoor`: `FrontdoorQuery`-certified frontdoor EIF (`run_frontdoor_estimator`)
 - `:proximal_2sls`: `ProximalQuery`-certified proximal linear bridge (`run_proximal_gformula`)
 
 Refuses estimation (returning `status = :blocked`) when identification fails,
-required nodes are unmapped, or any mapped column contains `Missing` values.
+the graph is in intervention preview or a direct or indirect query uses a non-mediation estimator.
+Required nodes must map to distinct columns. Invalid data, including mapped columns
+containing `missing`, raise `ArgumentError`. The IV and proximal routes additionally
+rely on the statistical assumptions of their linear models.
 """
 function estimate_from_workbench(
     state::DAGState,
@@ -163,18 +153,35 @@ function estimate_from_workbench(
     estimator in _WORKBENCH_ESTIMATORS || throw(ArgumentError(
         "Unsupported estimator :$estimator; choose from $(_WORKBENCH_ESTIMATORS).",
     ))
-    shift_delta isa Bool && throw(ArgumentError("shift_delta must be numeric, not Bool."))
-    δ = Float64(shift_delta)
-    isfinite(δ) || throw(ArgumentError("shift_delta must be finite."))
-    2 <= folds <= DataFrames.nrow(df) || throw(ArgumentError("folds must lie in 2:$(DataFrames.nrow(df))."))
-    (treat_val isa Bool || control_val isa Bool) &&
-        throw(ArgumentError("treat_val and control_val must be numeric, not Bool."))
-    t_val = Float64(treat_val)
-    c_val = Float64(control_val)
-    (isfinite(t_val) && isfinite(c_val)) ||
-        throw(ArgumentError("treat_val and control_val must be finite."))
+    if !isempty(state.query.intervention_preview) || (estimator !== :mediation && state.query.estimand !== :total)
+        return _blocked_estimation_result(;
+            reason = "Estimation requires the observational graph and a total-effect query.",
+            strategy = :unsupported_model_class, estimator,
+        )
+    end
 
-    if estimator in (:lmtp_grid, :discrete_lmtp)
+    δ = if estimator in (:lmtp_grid, :mediation)
+        shift_delta isa Bool && throw(ArgumentError("shift_delta must be numeric, not Bool."))
+        val = Float64(shift_delta)
+        isfinite(val) || throw(ArgumentError("shift_delta must be finite."))
+        val
+    else
+        0.0
+    end
+    t_val, c_val = if estimator in (:discrete_lmtp, :proximal_2sls)
+        all(x -> x isa Real && !(x isa Bool) && isfinite(Float64(x)), (treat_val, control_val)) ||
+            throw(ArgumentError("treat_val and control_val must be finite real numbers."))
+        t, c = Float64(treat_val), Float64(control_val)
+        t != c || throw(ArgumentError("treat_val and control_val must differ."))
+        t, c
+    else
+        1.0, 0.0
+    end
+
+    if estimator === :mediation
+        return _estimate_mediation(state, df; mediator, column_map, δ, folds, learners_outcome, seed)
+    elseif estimator in (:lmtp_grid, :discrete_lmtp)
+        2 <= folds <= DataFrames.nrow(df) || throw(ArgumentError("folds must lie in 2:$(DataFrames.nrow(df))."))
         return _estimate_backdoor_workbench(
             state, df;
             estimator, δ, column_map, folds, learners_outcome, learners_trt, seed,
@@ -237,7 +244,13 @@ function _estimate_backdoor_workbench(
     trt_col = bound.mapped[exp_id]
     out_col = bound.mapped[out_id]
     adj_cols = Symbol[bound.mapped[id] for id in adj_ids]
-    clean_df, _ = _extract_clean_frames(bound, required_ids)
+    if _overlapping_estimation_columns(bound, required_ids)
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: required nodes must map to distinct dataset columns.",
+            strategy = q.strategy, certificate = q.certificate, estimator, shift_delta = delta_out,
+        )
+    end
+    clean_df = _estimation_frame(bound, required_ids)
 
     a_vals = clean_df[!, trt_col]
     sd_a = std(a_vals)
@@ -259,9 +272,14 @@ function _estimate_backdoor_workbench(
                 adjustment_cols = adj_cols, shift_delta = nothing, estimator,
             )
         end
-        arm_hi = _match_discrete_level(t_val, levels_obs)
-        arm_ref = _match_discrete_level(c_val, levels_obs)
-        levels_vec = sort!(unique(vcat(levels_obs, [arm_hi, arm_ref])))
+        if !(t_val in levels_obs && c_val in levels_obs)
+            return _blocked_estimation_result(;
+                reason = "Estimation blocked: both requested treatment levels must occur in the dataset.",
+                strategy = q.strategy, certificate = q.certificate,
+                adjustment_cols = adj_cols, estimator,
+            )
+        end
+        arm_hi, arm_ref, levels_vec = t_val, c_val, levels_obs
         res = CausalTargeted.run_discrete_lmtp_contrast(
             clean_df, trt_col, out_col;
             arm_hi = arm_hi,
@@ -443,7 +461,13 @@ function _estimate_iv_workbench(
     out_col = bound.mapped[out_id]
     inst_col = bound.mapped[inst_id]
     adj_cols = Symbol[bound.mapped[id] for id in cond_ids]
-    _, est_df = _extract_clean_frames(bound, required_ids)
+    if _overlapping_estimation_columns(bound, required_ids)
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: required nodes must map to distinct dataset columns.",
+            strategy = cert.strategy, certificate = cert, estimator = :iv_2sls,
+        )
+    end
+    est_df = _estimation_frame(bound, required_ids; graph_names = true)
 
     if std(est_df[!, exp_sym]) == 0.0 || std(est_df[!, inst_sym]) == 0.0
         return _blocked_estimation_result(;
@@ -488,6 +512,12 @@ function _estimate_frontdoor_workbench(
     column_map::AbstractDict,
     mediator::Union{Nothing, Symbol},
 )
+    if !isempty(state.query.conditioning)
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: the frontdoor certificate only supports an unconditioned query.",
+            strategy = :frontdoor, estimator = :frontdoor,
+        )
+    end
     cd = _build_causal_dynamics_graph(state)
     cd.ok || return _blocked_estimation_result(;
         reason = "Estimation blocked: " * cd.reason,
@@ -497,21 +527,13 @@ function _estimate_frontdoor_workbench(
 
     exp_id = cd.exposure
     out_id = cd.outcome
-    cond_ids = collect(state.query.conditioning)
     x_idx = cd.id_to_idx[exp_id]
     y_idx = cd.id_to_idx[out_id]
 
     med_id = if mediator === nothing
-        cand = CausalDynamics.find_min_frontdoor_adjustment_set(cd.graph, x_idx, y_idx)
-        if cand !== nothing && length(cand) == 1 && !(only(cand) in cd.latent_indices) && only(cand) <= length(cd.ids)
-            cd.ids[only(cand)]
-        else
-            singletons = [
-                only(m_set) for m_set in CausalDynamics.find_frontdoor_mediators(cd.graph, x_idx, y_idx)
-                if length(m_set) == 1 && !(only(m_set) in cd.latent_indices) && only(m_set) <= length(cd.ids)
-            ]
-            isempty(singletons) ? nothing : cd.ids[first(sort!(singletons))]
-        end
+        candidates = CausalDynamics.find_frontdoor_mediators(cd.graph, x_idx, y_idx)
+        idx = findfirst(m -> only(m) <= length(cd.ids) && !(only(m) in cd.latent_indices), candidates)
+        idx === nothing ? nothing : cd.ids[only(candidates[idx])]
     else
         _resolve_workbench_node(state, mediator)
     end
@@ -534,7 +556,6 @@ function _estimate_frontdoor_workbench(
     exp_sym = Symbol(exp_id.value)
     out_sym = Symbol(out_id.value)
     med_sym = Symbol(med_id.value)
-    cond_syms = Symbol[Symbol(id.value) for id in cond_ids]
 
     fd_query = CausalDynamics.FrontdoorQuery(exp_sym, out_sym; mediators = [med_sym])
     cert = CausalDynamics.identify(cd.graph, fd_query; node_names = cd.node_names)
@@ -550,7 +571,7 @@ function _estimate_frontdoor_workbench(
     end
 
     bound = bind_data_columns(state, df; column_map)
-    required_ids = vcat([exp_id, out_id, med_id], cond_ids)
+    required_ids = [exp_id, out_id, med_id]
     missing_ids = [id for id in required_ids if !haskey(bound.mapped, id)]
     if !isempty(missing_ids)
         missing_names = [state.semantics.nodes[id].label for id in missing_ids]
@@ -564,8 +585,14 @@ function _estimate_frontdoor_workbench(
     trt_col = bound.mapped[exp_id]
     out_col = bound.mapped[out_id]
     med_col = bound.mapped[med_id]
-    adj_cols = Symbol[bound.mapped[id] for id in cond_ids]
-    _, est_df = _extract_clean_frames(bound, required_ids)
+    adj_cols = Symbol[]
+    if _overlapping_estimation_columns(bound, required_ids)
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: required nodes must map to distinct dataset columns.",
+            strategy = cert.strategy, certificate = cert, estimator = :frontdoor,
+        )
+    end
+    est_df = _estimation_frame(bound, required_ids; graph_names = true)
 
     if std(est_df[!, exp_sym]) == 0.0 || std(est_df[!, med_sym]) == 0.0
         return _blocked_estimation_result(;
@@ -577,7 +604,6 @@ function _estimate_frontdoor_workbench(
 
     res = CausalTargeted.run_frontdoor_estimator(
         est_df, out_sym, exp_sym, med_sym;
-        covariates = cond_syms,
         identification = cert,
     )
     code = _to_frontdoor_code(out_col, trt_col, med_col, adj_cols)
@@ -686,7 +712,13 @@ function _estimate_proximal_workbench(
     nce_col = bound.mapped[nce_id]
     nco_col = bound.mapped[nco_id]
     adj_cols = Symbol[bound.mapped[id] for id in cond_ids]
-    _, est_df = _extract_clean_frames(bound, required_ids)
+    if _overlapping_estimation_columns(bound, required_ids)
+        return _blocked_estimation_result(;
+            reason = "Estimation blocked: required nodes must map to distinct dataset columns.",
+            strategy = cert.strategy, certificate = cert, estimator = :proximal_2sls,
+        )
+    end
+    est_df = _estimation_frame(bound, required_ids; graph_names = true)
 
     res = CausalTargeted.run_proximal_gformula(
         est_df, out_sym, exp_sym, nce_sym, nco_sym;

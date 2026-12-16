@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-16
+
+### Added
+
+- Expose six estimation routes in the data panel and Julia bridge (`:lmtp_shift`, `:iv_2sls`, `:frontdoor`, `:proximal_2sls`, `:did_2x2`, and direct/indirect/total interventional mediation through `CausalMediation`).
+- Joint multi-node intervention schedules in the simulation panel and Julia replay (`simulate_workbench`).
+- Design-aware variance estimation (`design_aware = true`) for `:exact` and `:common_panel` observation designs.
+
+### Changed
+
+- Require `CausalDynamics` `0.10.2`, `CausalTargeted` `0.9.5`, and `CausalMediation` `0.3.7`.
+
 ## [0.3.1] - 2026-12-15
 
 ### Added

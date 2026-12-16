@@ -71,6 +71,20 @@ import Bonito
             @test sc["estimator"] == "discrete_lmtp"
             @test isapprox(sc["estimate"], res.estimate; atol = 1e-10)
 
+            absent_arm = estimate_from_workbench(dag, df; estimator = :discrete_lmtp, treat_val = 2)
+            @test absent_arm.status === :blocked
+            @test occursin("both requested treatment levels", absent_arm.reason)
+            overlap = estimate_from_workbench(dag, df; estimator = :discrete_lmtp, column_map = Dict(:Y => :A))
+            @test overlap.status === :blocked
+            @test occursin("distinct dataset columns", overlap.reason)
+
+            preview = deepcopy(dag)
+            apply_command!(preview, SetQuery(DAGQuery(
+                exposure = [NodeID("A")], outcome = [NodeID("Y")], intervention_preview = [NodeID("A")],
+            )))
+            @test estimate_from_workbench(preview, df; estimator = :discrete_lmtp).status === :blocked
+            @test estimate_from_workbench(preview, df; estimator = :iv_2sls).status === :blocked
+
             # Blocked bow-hedge graph refusal
             bow = DAGState(; graph_kind = :dag)
             apply_command!(bow, AddNode(NodeID("A"), "A"))
@@ -180,6 +194,15 @@ import Bonito
             @test res.ci_low < res.estimate < res.ci_high
             @test Meta.parseall(res.code) isa Expr
             @test occursin("run_frontdoor_estimator", res.code)
+
+            conditioned = deepcopy(fd_dag)
+            apply_command!(conditioned, AddNode(NodeID("X"), "Other"))
+            apply_command!(conditioned, SetQuery(DAGQuery(
+                exposure = [NodeID("A")], outcome = [NodeID("Y")], conditioning = [NodeID("X")],
+            )))
+            blocked = estimate_from_workbench(conditioned, df; estimator = :frontdoor, mediator = :M)
+            @test blocked.status === :blocked
+            @test occursin("unconditioned query", blocked.reason)
 
             # Auto-discovery when mediator=nothing
             res_auto = estimate_from_workbench(fd_dag, df; estimator = :frontdoor)
@@ -346,15 +369,27 @@ import Bonito
             @test cmp_exact_da.scenarios[:preferential_positive].status === :blocked
             @test cmp_exact_da.scenarios[:mnar_violation].status === :blocked
 
-            # :common_panel under :expected (Bernoulli IPW panel variance)
+            # The Bernoulli panel is an SRSWOR conditional on its realised size.
             cmp_exp_da = compare_observation_designs(sim_exp; method = meth, design_aware = true)
             cp_exp = cmp_exp_da.scenarios[:common_panel]
             @test cp_exp.status === :ok
             @test cp_exp.variance_method === :single_selection_panel
             @test cp_exp.empirical_coverage === nothing
             @test all(isfinite, cp_exp.estimates)
-            @test all(>(0), cp_exp.se)
-            @test all(cp_exp.ci_lower .< cp_exp.estimates .< cp_exp.ci_upper)
+            @test iszero(cp_exp.se[1])
+            @test all(>(0), cp_exp.se[2:end])
+            @test all(cp_exp.ci_lower .<= cp_exp.estimates .<= cp_exp.ci_upper)
+            sc = sim_exp.scenarios[:common_panel]
+            observed = view(sc.mask.observed, :, 2)
+            m, n = count(observed), length(observed)
+            y = Float64.(sc.data[observed, sc.outcomes[2]])
+            pred = sc.data[observed, sc.predictions[2]]
+            λ = meth === :wov ? 0.0 : cov(y, pred) / var(pred)
+            @test cp_exp.se[2] ≈ sqrt((1 - m / n) * var(y .- λ .* pred) / m)
+            unsupported_correction = compare_observation_designs(
+                sim_exp; method = meth, design_aware = true, correction = :df,
+            )
+            @test unsupported_correction.scenarios[:common_panel].status === :blocked
         end
     end
 
@@ -385,6 +420,12 @@ import Bonito
         iv_l = ExecutableIntervention(:shift, :L, 2, -0.5)
         sim_single = simulate_workbench(hp, 3; intervention = iv_a, n_draws = 120, seed = 42, unit_idx = 5)
         sim_multi = simulate_workbench(hp, 3; intervention = [iv_a, iv_l], n_draws = 120, seed = 42, unit_idx = 5)
+
+        @test_throws ArgumentError simulate_workbench(
+            hp, 3; intervention = ExecutableIntervention(:do, :unknown, 0, 1.0),
+        )
+        late_global = simulate_workbench(hp, 3; intervention = ExecutableIntervention(:do, :G, 1, 2.0))
+        @test iszero(late_global.ate_at_T)
 
         by_var(s) = Dict(entry.variable => entry for entry in s.series)
         sv_single = by_var(sim_single)

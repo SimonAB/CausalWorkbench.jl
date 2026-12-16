@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-function mountSimulationPanel(host, configObs, payloadObs, studioResponses) {
+function mountSimulationPanel(host, configObs, payloadObs) {
     const ns = "http://www.w3.org/2000/svg";
     const html = (tag, text, cls) => {
         const el = document.createElement(tag);
@@ -16,69 +16,122 @@ function mountSimulationPanel(host, configObs, payloadObs, studioResponses) {
     host.classList.add("cw-panel", "cw-sim-panel");
     const header = html("div", undefined, "cw-header");
     header.append(
-        html("h3", "Simulate an intervention"),
+        html("h3", "Simulate interventions"),
         html("p", "Compare the same unit under two regimes using shared exogenous draws. Preview do(·) on the canvas shows only the graphical change.", "cw-subtitle"),
     );
 
     const cfg = JSON.parse(configObs.value || "{}");
     const form = html("div", undefined, "cw-form-grid");
 
-    const kindSelect = html("select");
-    for (const [label, val] of [
-        ["Observational baseline (none)", "none"],
-        ["Hard intervention do(X = v)", "do"],
-        ["LMTP additive shift (X + δ)", "shift"],
-    ]) {
-        const opt = html("option", label);
-        opt.value = val;
-        kindSelect.append(opt);
+    const actionList = html("div");
+    const addAction = html("button", "Add action");
+    addAction.type = "button";
+    const actionHint = html("p", "", "cw-subtitle");
+    const actionRows = [];
+    let targets = [];
+
+    function syncTarget(select, variable) {
+        select.replaceChildren();
+        for (const target of targets) {
+            const option = html("option", target.label);
+            option.value = target.id;
+            select.append(option);
+        }
+        if (variable && !targets.some(target => target.id === variable)) {
+            const missing = html("option", variable + " (removed)");
+            missing.value = variable;
+            select.append(missing);
+        }
+        if (variable) select.value = variable;
     }
-    kindSelect.value = cfg.kind || "do";
 
-    const varSelect = html("select");
-    const onsetInput = html("input");
-    onsetInput.type = "number";
-    onsetInput.min = "0";
-    onsetInput.max = "20";
-    onsetInput.value = String(cfg.onset_time ?? 0);
+    function updateActions() {
+        addAction.disabled = targets.length === 0;
+        actionHint.textContent = actionRows.length === 0
+            ? "No actions. Both regimes follow the same mechanisms."
+            : "Actions persist from their start time. For one target, the latest start time wins. At equal start times, the last listed action wins.";
+    }
 
-    const valRow = html("div", undefined, "cw-val-row");
-    const valSlider = html("input", undefined, "cw-scrubber");
-    valSlider.type = "range";
-    valSlider.min = "-2.0";
-    valSlider.max = "2.0";
-    valSlider.step = "0.1";
-    valSlider.value = String(cfg.value ?? 1.0);
-    const valReadout = html("span", Number(valSlider.value).toFixed(1), "cw-val-readout");
-    valRow.append(valSlider, valReadout);
+    function appendAction(action) {
+        const row = html("fieldset");
+        const title = html("legend", "Action " + (actionRows.length + 1));
+        const fields = html("div", undefined, "cw-form-grid");
+        const kind = html("select");
+        for (const [label, value] of [
+            ["Hard intervention do(X = v)", "do"],
+            ["LMTP additive shift (X + δ)", "shift"],
+        ]) {
+            const option = html("option", label);
+            option.value = value;
+            kind.append(option);
+        }
+        kind.value = action.kind;
+        const target = html("select");
+        syncTarget(target, action.variable);
+        const onset = html("input");
+        onset.type = "number";
+        onset.min = "0";
+        onset.value = String(action.onset_time);
+        const value = html("input");
+        value.type = "number";
+        value.step = "any";
+        value.value = String(action.value);
+        const remove = html("button", "Remove action");
+        remove.type = "button";
+        const entry = { title, kind, target, onset, value };
+        remove.addEventListener("click", () => {
+            actionRows.splice(actionRows.indexOf(entry), 1);
+            row.remove();
+            actionRows.forEach((item, i) => { item.title.textContent = "Action " + (i + 1); });
+            updateActions();
+            pushConfig();
+        });
+        fields.append(
+            html("label", "Intervention"), kind,
+            html("label", "Target variable"), target,
+            html("label", "Start time"), onset,
+            html("label", "Value / shift δ"), value,
+        );
+        for (const input of [kind, target, onset, value]) {
+            input.addEventListener("change", pushConfig);
+        }
+        row.append(title, fields, remove);
+        actionRows.push(entry);
+        actionList.append(row);
+    }
+
+    addAction.addEventListener("click", () => {
+        const target = targets.find(node => !actionRows.some(row => row.target.value === node.id))
+            || targets[0];
+        appendAction({ kind: "do", variable: target.id, onset_time: 0, value: 1 });
+        actionRows.at(-1).target.focus();
+        updateActions();
+        pushConfig();
+    });
 
     const unitInput = html("input");
     unitInput.type = "number";
     unitInput.min = "1";
-    unitInput.max = "250";
+    unitInput.max = String(cfg.n_draws ?? 250);
     unitInput.value = String(cfg.unit_idx ?? 1);
 
     const horizonInput = html("input");
     horizonInput.type = "number";
-    horizonInput.min = "1";
+    horizonInput.required = true;
+    horizonInput.min = "0";
     horizonInput.max = "20";
     horizonInput.value = String(cfg.horizon ?? 3);
 
     form.append(
-        html("label", "Intervention"), kindSelect,
-        html("label", "Target variable"), varSelect,
-        html("label", "Start time"), onsetInput,
-        html("label", "Value / shift δ"), valRow,
         html("label", "Unit number"), unitInput,
         html("label", "Horizon T"), horizonInput,
     );
 
-    function syncIntervention() {
-        for(const control of [varSelect,onsetInput,valSlider]) control.disabled=kindSelect.value==="none";
-        valReadout.hidden=kindSelect.value==="none";
-    }
-    kindSelect.addEventListener("change",syncIntervention);
-    syncIntervention();
+    const code = html("details");
+    code.append(html("summary", "Julia code"));
+    const codeSource = html("pre");
+    code.append(codeSource);
+    code.hidden = true;
 
     const summaryBar = html("div", undefined, "cw-diag");
     const legend = html("div", undefined, "cw-legend");
@@ -98,50 +151,44 @@ function mountSimulationPanel(host, configObs, payloadObs, studioResponses) {
     );
 
     const grid = html("div", undefined, "cw-spark-grid");
-    host.append(header, form, summaryBar, legend, grid);
+    host.append(header, form, actionList, addAction, actionHint, summaryBar, legend, grid, code);
 
     let debounceTimer = null;
     function pushConfig() {
+        if (!horizonInput.reportValidity()) return;
+        code.hidden = true;
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
             configObs.notify(JSON.stringify({
-                horizon: parseInt(horizonInput.value || "3", 10),
-                kind: kindSelect.value,
-                variable: varSelect.value,
-                onset_time: parseInt(onsetInput.value || "0", 10),
-                value: parseFloat(valSlider.value || "0"),
-                unit_idx: parseInt(unitInput.value || "1", 10),
+                horizon: Number(horizonInput.value || cfg.horizon || 0),
+                actions: actionRows.map(row => ({
+                    kind: row.kind.value,
+                    variable: row.target.value,
+                    onset_time: row.onset.value,
+                    value: row.value.value,
+                })),
+                unit_idx: unitInput.value,
+                n_draws: cfg.n_draws ?? 250,
+                seed: cfg.seed ?? 42,
             }));
         }, 45);
     }
 
-    valSlider.addEventListener("input", () => {
-        valReadout.textContent = Number(valSlider.value).toFixed(1);
-        pushConfig();
-    });
-    for (const el of [kindSelect, varSelect, onsetInput, unitInput, horizonInput]) {
-        el.addEventListener("change", pushConfig);
-    }
-
-    function syncVars(raw) {
-        if (!raw) return;
-        const msg = JSON.parse(raw);
-        if (!msg.snapshot) return;
-        const nodes = msg.snapshot.nodes || [];
-        const prev = varSelect.value || cfg.variable;
-        varSelect.replaceChildren();
-        for (const n of nodes) {
-            const opt = html("option", n.label);
-            opt.value = n.id;
-            varSelect.append(opt);
-        }
-        if (prev && nodes.some(n => n.id === prev)) varSelect.value = prev;
-        else if (msg.snapshot.query?.exposure?.[0]) varSelect.value = msg.snapshot.query.exposure[0];
-    }
+    for (const input of [unitInput, horizonInput]) input.addEventListener("change", pushConfig);
+    for (const action of cfg.actions || []) appendAction(action);
+    updateActions();
 
     function renderSim(raw) {
         if (!raw) return;
         const payload = JSON.parse(raw);
+        const nextTargets = payload.targets || [];
+        if (JSON.stringify(nextTargets) !== JSON.stringify(targets)) {
+            targets = nextTargets;
+            for (const row of actionRows) syncTarget(row.target, row.target.value);
+            updateActions();
+        }
+        code.hidden = !payload.julia_code;
+        codeSource.textContent = payload.julia_code || "";
         grid.replaceChildren();
         summaryBar.replaceChildren();
 
@@ -200,8 +247,6 @@ function mountSimulationPanel(host, configObs, payloadObs, studioResponses) {
         }
     }
 
-    studioResponses.on(syncVars);
-    if (studioResponses.value) syncVars(studioResponses.value);
     payloadObs.on(renderSim);
     if (payloadObs.value) renderSim(payloadObs.value);
 }

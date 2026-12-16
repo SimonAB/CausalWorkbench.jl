@@ -33,7 +33,12 @@ minus observational contrast at `T`, or at the single outcome node when that
 node has no time index. The field is `nothing` when no such outcome node is
 available. The seed governs the shared draws and `unit_idx` selects the
 displayed unit. The [temporal tutorial](tutorial-temporal.md) checks this
-contract with deterministic mechanisms.
+contract with deterministic mechanisms. To combine two actions, pass for example
+`intervention = [ExecutableIntervention(:shift, :A, 1, 0.5),
+ExecutableIntervention(:do, :L, 2, 1.0)]` for a state containing `:A` and `:L`.
+This shifts `:A` from the first transition and sets `:L` from the second.
+Use the Julia entry point for vector schedules. The browser and MCP simulation
+payload accepts one intervention.
 
 ```@docs
 NodeMechanism
@@ -48,9 +53,15 @@ workbench_simulation_payload
 bind_observations
 observation_payload
 to_observation_julia_code
+observation_design_summary
+simulate_observation_designs
+compare_observation_designs
+evaluate_observation_designs_mc
+export_observation_widget
+write_observation_widget
 ```
 
-## Data falsification & certificate-gated estimation
+## [Data falsification and certificate-gated estimation](@id workbench-estimation-api)
 
 ```@docs
 bind_data_columns

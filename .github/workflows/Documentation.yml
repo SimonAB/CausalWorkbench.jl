@@ -31,7 +31,7 @@ jobs:
           julia --project=docs -e '
             using Pkg
             Pkg.develop(PackageSpec(path=pwd()))
-            Pkg.update(["CausalDynamics", "DAGMakie", "CausalTargeted"])
+            Pkg.update(["CausalDynamics", "DAGMakie", "CausalTargeted", "CausalMediation"])
             Pkg.resolve()
             Pkg.instantiate()'
       - name: Build and deploy documentation

@@ -128,20 +128,10 @@ end
 
 ExecutableIntervention() = ExecutableIntervention(:none, :_, 0, 0.0)
 
-function _matches_intervention(iv::ExecutableIntervention, var::Symbol, t::Union{Nothing, Int})
-    iv.kind === :none && return false
-    var === iv.variable || return false
-    return t === nothing ? true : t >= iv.onset_time
-end
-
-function _active_intervention(
-    ivs::AbstractVector{ExecutableIntervention},
-    var::Symbol,
-    t::Union{Nothing, Int},
-)
-    best::Union{Nothing, ExecutableIntervention} = nothing
+function _active_intervention(ivs::Vector{ExecutableIntervention}, t::Int)
+    best = nothing
     for iv in ivs
-        _matches_intervention(iv, var, t) || continue
+        iv.onset_time <= t || continue
         if best === nothing || iv.onset_time >= best.onset_time
             best = iv
         end
@@ -156,9 +146,10 @@ end
 Run deterministic observational, interventional, and shared-`U` counterfactual
 (Abduction–Action–Prediction) simulations on the unrolled temporal DAG over
 `t = 0:T`. Accepts a single `ExecutableIntervention` or a
-`Vector{ExecutableIntervention}` applied simultaneously at each intervention's
-`(variable, onset_time)`. Non-descendants of the intervened node(s) remain
-strictly invariant.
+`Vector{ExecutableIntervention}`. The most recent onset governs each variable
+and the last entry wins ties. A single node with no time index is evaluated
+once, at its support onset. Unknown targets are rejected. Nodes outside the
+intervention targets and their descendants remain invariant under shared noise.
 """
 function simulate_workbench(
     state::DAGState,
@@ -171,11 +162,15 @@ function simulate_workbench(
     1 <= n_draws <= 5000 || throw(ArgumentError("n_draws must lie in 1:5000, got $n_draws."))
     1 <= unit_idx <= n_draws || throw(ArgumentError("unit_idx must lie in 1:$n_draws, got $unit_idx."))
 
-    ivs = intervention isa ExecutableIntervention ?
-        ExecutableIntervention[intervention] :
-        collect(ExecutableIntervention, intervention)
-
     unrolled = unroll_state(state, T)
+    onsets = Dict(nd.name => nd.onset_time for nd in unrolled.spec.nodes)
+    interventions_by_node = Dict{Symbol, Vector{ExecutableIntervention}}()
+    schedule = intervention isa ExecutableIntervention ? (intervention,) : intervention
+    for iv in schedule
+        iv.kind === :none && continue
+        haskey(onsets, iv.variable) || throw(ArgumentError("Unknown intervention target :$(iv.variable)."))
+        push!(get!(() -> ExecutableIntervention[], interventions_by_node, iv.variable), iv)
+    end
     unrolling = unrolled.unrolling
     g = unrolling.graph
     nv_g = Graphs.nv(g)
@@ -209,7 +204,8 @@ function simulate_workbench(
         parent_weights = Tuple{Int, Float64}[
             (p, get(m.weights, unrolling.index_node[p][1], 0.5)) for p in parents
         ]
-        active_iv = _active_intervention(ivs, var, t)
+        ivs = get(interventions_by_node, var, nothing)
+        active_iv = ivs === nothing ? nothing : _active_intervention(ivs, t === nothing ? onsets[var] : t)
         do_target = active_iv !== nothing && active_iv.kind === :do
         shift_target = active_iv !== nothing && active_iv.kind === :shift
         b0 = m.intercept
@@ -269,7 +265,7 @@ function simulate_workbench(
             push!(cf_q90, quantile(cv, 0.90))
             push!(unit_obs, ov[unit_idx])
             push!(unit_cf, cv[unit_idx])
-            d = maximum(abs.(cv .- ov))
+            d = maximum(i -> abs(cv[i] - ov[i]), eachindex(cv, ov))
             d > max_abs_diff && (max_abs_diff = d)
         end
 

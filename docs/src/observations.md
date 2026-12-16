@@ -251,6 +251,26 @@ designs while continuing to block `:common_panel` and `:exact` budgets. Use
 `evaluate_observation_designs_mc` to report repeated-simulation bias, RMSE,
 empirical coverage, Monte Carlo uncertainty, and failed-fit counts.
 
+For pointwise means in the realised finite cohort, pass
+`compare_observation_designs(sim; method = :wov, design_aware = true)`. This
+enables simple random sampling without replacement for exact independent visits
+and for common panels under either budget mode. An expected-budget common panel
+uses the same formula conditional on its realised size. At a visit with `m`
+sampled subjects out of `n`, the variance estimate is the sample variance divided
+by `m`, multiplied by the finite-population correction `1 - m/n`. With synthetic
+predictions and `:va_ppi_f` or `:va_ppi_m`, the calculation uses regression
+residuals and a plug-in slope. Both method labels use the same regression
+adjustment in this path. See [Cochran, *Sampling Techniques*, 3rd ed.,
+Chapters 2 and 7](https://www.wiley.com/en-us/Sampling+Techniques%2C+3rd+Edition-p-9780471162407).
+
+A fully observed visit has zero sampling variance for its cohort mean.
+The table's `truth` field still contains the generating population mean.
+Intervals are marginal by visit. Common-panel selection induces covariance
+between visits, so this path accepts only single-visit means with
+`correction = :none`. Joint targets and repeated-simulation coverage still
+require their own design-aware calculations.
+
+
 ### Export offline widgets and read-only MCP summaries
 
 Embed precomputed synthetic comparisons in static Quarto pages or reports with

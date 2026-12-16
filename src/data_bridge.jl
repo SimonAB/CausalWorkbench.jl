@@ -30,19 +30,7 @@ function _bh_adjust(pvals::Vector{Float64})
     return q
 end
 
-"""
-    bind_data_columns(state::DAGState, df::DataFrame; column_map=Dict{NodeID,Symbol}())
-
-Bind observed `NodeID`s in `state` to numeric columns in `df`. Refuses silent
-`Missing` → `Float64` coercion, boolean columns, and non-finite values.
-"""
-function bind_data_columns(
-    state::DAGState,
-    df::DataFrames.DataFrame;
-    column_map::AbstractDict = Dict{NodeID, Symbol}(),
-)
-    n = DataFrames.nrow(df)
-    n >= 4 || throw(ArgumentError("Dataset must contain at least 4 rows, got $n."))
+function _graph_columns(state, df, column_map)
     col_names = Set(Symbol.(DataFrames.names(df)))
 
     explicit = Dict{NodeID, Symbol}()
@@ -58,9 +46,6 @@ function bind_data_columns(
 
     mapped = Dict{NodeID, Symbol}()
     unmapped = NodeID[]
-    cols_vec = Vector{Vector{Float64}}()
-    mapped_ids = NodeID[]
-
     for id in state.semantics.order
         id in latent && continue
         nd = state.semantics.nodes[id]
@@ -81,6 +66,31 @@ function bind_data_columns(
             continue
         end
 
+        mapped[id] = col
+    end
+    return (; mapped, unmapped)
+end
+
+"""
+    bind_data_columns(state::DAGState, df::DataFrame; column_map=Dict{NodeID,Symbol}())
+
+Bind observed `NodeID`s in `state` to numeric columns in `df`. Refuses silent
+`Missing` → `Float64` coercion, boolean columns, and non-finite values.
+"""
+function bind_data_columns(
+    state::DAGState,
+    df::DataFrames.DataFrame;
+    column_map::AbstractDict = Dict{NodeID, Symbol}(),
+)
+    n = DataFrames.nrow(df)
+    n >= 4 || throw(ArgumentError("Dataset must contain at least 4 rows, got $n."))
+    (; mapped, unmapped) = _graph_columns(state, df, column_map)
+    cols_vec = Vector{Vector{Float64}}()
+    mapped_ids = NodeID[]
+
+    for id in state.semantics.order
+        haskey(mapped, id) || continue
+        col = mapped[id]
         raw = df[!, col]
         if any(ismissing, raw)
             throw(ArgumentError(
@@ -92,7 +102,6 @@ function bind_data_columns(
         if !all(x -> x isa Real && !(x isa Bool) && isfinite(Float64(x)), raw)
             throw(ArgumentError("Column :$col must contain finite numeric (non-Bool) values."))
         end
-        mapped[id] = col
         push!(mapped_ids, id)
         push!(cols_vec, Float64[Float64(x) for x in raw])
     end

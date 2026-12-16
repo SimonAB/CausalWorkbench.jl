@@ -15,6 +15,7 @@ using DAGMakie
 using CausalDynamics
 using CausalInference
 using CausalTargeted
+import CausalMediation
 using DataFrames
 using Graphs
 using LinearAlgebra
@@ -26,6 +27,7 @@ include("temporal_bridge.jl")
 include("simulation_bridge.jl")
 include("data_bridge.jl")
 include("estimation_bridge.jl")
+include("mediation_bridge.jl")
 include("temporal_panel.jl")
 include("simulation_panel.jl")
 include("data_panel.jl")

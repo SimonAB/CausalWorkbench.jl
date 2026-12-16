@@ -525,7 +525,6 @@ end
 function _design_aware_visit_means(
     sc,
     design::Symbol,
-    budget_mode::Symbol,
     method::Symbol,
     level::Float64,
 )
@@ -569,56 +568,22 @@ function _design_aware_visit_means(
 
         y_col = sc.data[!, sc.outcomes[t]]
         y_obs = Float64[Float64(y_col[i]) for i in 1:n if obs_t[i]]
-        pred_all = use_ppi ? Float64.(sc.data[!, sc.predictions[t]]) : zeros(Float64, n)
-        pred_obs = pred_all[obs_t]
-        p_t = Float64.(sc.data[!, sc.probabilities[t]])
-
-        if budget_mode === :expected
-            any(p -> !(0.0 < p <= 1.0), p_t) && return (;
-                design,
-                status = :blocked,
-                variance_method = nothing,
-                reason = "Design-aware Bernoulli panel variance requires positive recording probabilities at visit $t.",
-                realised_followup_cost = sc.realised_followup_cost,
-                expected_pairs_between_followups = sc.expected_pairs_between_followups,
-                mar_violated = sc.mar_violated,
-                estimates = nothing,
-                se = nothing,
-                ci_lower = nothing,
-                ci_upper = nothing,
-                ess = nothing,
-                max_weight = nothing,
-                contributing = nothing,
-                empirical_coverage = nothing,
-                payload = nothing,
-            )
-            w_raw = Float64[obs_t[i] ? 1.0 / p_t[i] : 0.0 for i in 1:n]
-            w_mean = mean(w_raw)
-            w_norm = w_raw ./ w_mean
-            y_fill = Float64[obs_t[i] ? Float64(y_col[i]) : 0.0 for i in 1:n]
-            λ = (use_ppi && m_t < n && var(pred_obs) > 1e-12) ?
-                cov(y_obs, pred_obs) / var(pred_obs) : 0.0
-            pred_bar = mean(pred_all)
-            est_t = λ * pred_bar + mean(w_norm .* (y_fill .- λ .* pred_all))
-            pred_dev = pred_all .- pred_bar
-            ϕ = λ .* pred_dev .+ w_norm .* ((y_fill .- est_t) .- λ .* pred_dev)
-            var_t = sum(abs2, ϕ) / (n * (n - 1))
-            w_pos = w_norm[obs_t]
-            sum_w = sum(w_pos)
-            sum_w2 = sum(abs2, w_pos)
-            ess[t] = sum_w2 > 0.0 ? (sum_w^2) / sum_w2 : 0.0
-            max_weight[t] = maximum(w_pos)
-        else
-            # Exact-budget SRSWOR of size m_t out of n (finite-population FPC 1 - m_t / n)
-            λ = (use_ppi && m_t < n && var(pred_obs) > 1e-12) ?
-                cov(y_obs, pred_obs) / var(pred_obs) : 0.0
+        if use_ppi && m_t < n
+            pred_all = sc.data[!, sc.predictions[t]]
+            pred_obs = pred_all[obs_t]
+            var_pred = var(pred_obs)
+            λ = var_pred > 1e-12 ? cov(y_obs, pred_obs) / var_pred : 0.0
             est_t = mean(y_obs) - λ * (mean(pred_obs) - mean(pred_all))
-            resid_obs = y_obs .- λ .* pred_obs
-            s2_t = var(resid_obs; corrected = true)
-            var_t = (1.0 - m_t / n) * s2_t / m_t
-            ess[t] = Float64(m_t)
-            max_weight[t] = n / m_t
+            s2_t = var(y_obs .- λ .* pred_obs)
+        else
+            est_t = mean(y_obs)
+            s2_t = var(y_obs)
         end
+        # Under common-probability Bernoulli selection, conditioning on m_t
+        # also gives a simple random sample without replacement.
+        var_t = (1.0 - m_t / n) * s2_t / m_t
+        ess[t] = Float64(m_t)
+        max_weight[t] = n / m_t
 
         se_t = sqrt(max(0.0, var_t))
         lwr_t, upr_t = CausalTargeted.wald_ci(est_t, se_t; alpha)
@@ -663,8 +628,9 @@ When `design_aware = true` and `target === :visit_means`:
 - `:random_per_visit` with `budget_mode === :exact` uses the finite-population
   SRSWOR variance with FPC ``1 - m / n`` (`variance_method = :srswor_fpc`).
 - `:common_panel` uses single-selection panel variance (`variance_method =
-  :single_selection_panel`), with FPC ``1 - m / n`` for `budget_mode === :exact`
-  or Bernoulli IPW panel variance for `budget_mode === :expected`.
+  :single_selection_panel`). Under both budget modes the marginal variance uses
+  FPC ``1 - m / n`` conditional on the realised panel size. These are pointwise
+  intervals for finite-cohort means and require `correction = :none`.
 
 Supported `target` values are `:visit_means` (`VisitMeans()`, default),
 `:pair_transition` (`VisitPairTransition(from, to)`), and
@@ -696,16 +662,18 @@ function compare_observation_designs(
     results = Dict{Symbol, NamedTuple}()
     for (design, sc) in sim.scenarios
         if !sc.inference_supported
-            if design_aware && target === :visit_means &&
-                    (design === :common_panel || (design === :random_per_visit && sim.budget_mode === :exact))
-                results[design] = _design_aware_visit_means(sc, design, sim.budget_mode, method, level)
+            eligible = design_aware && target === :visit_means &&
+                (design === :common_panel || (design === :random_per_visit && sim.budget_mode === :exact))
+            if eligible && correction === :none
+                results[design] = _design_aware_visit_means(sc, design, method, level)
                 continue
             end
             results[design] = (;
                 design,
                 status = :blocked,
                 variance_method = nothing,
-                reason = sc.note,
+                reason = eligible ?
+                    "Design-aware visit means only support correction = :none." : sc.note,
                 realised_followup_cost = sc.realised_followup_cost,
                 expected_pairs_between_followups = sc.expected_pairs_between_followups,
                 mar_violated = sc.mar_violated,

@@ -1,6 +1,7 @@
 [deps]
 CausalDynamics = "823b1367-efac-4af0-bbfc-73ee462bce07"
 CausalTargeted = "c4a754ed-8f2a-4b1c-9d3e-1f0a2b3c4d5e"
+CausalMediation = "f5484d8f-70ea-4f9b-aeb6-8bd66abb6736"
 CausalWorkbench = "b7c4f912-3d8a-4e2f-9a61-5c2e8f1d4b07"
 DAGMakie = "4e3bd891-6b6d-4d36-a31e-f0404dd10c7d"
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
@@ -11,11 +12,13 @@ Graphs = "86223c79-3864-5bf0-83f7-82e725a168b6"
 CausalWorkbench = {path = ".."}
 CausalDynamics = {rev = "main", url = "https://github.com/SimonAB/CausalDynamics.jl.git"}
 CausalTargeted = {rev = "main", url = "https://github.com/SimonAB/CausalTargeted.jl.git"}
+CausalMediation = {rev = "main", url = "https://github.com/SimonAB/CausalMediation.jl.git"}
 DAGMakie = {rev = "main", url = "https://github.com/SimonAB/DAGMakie.jl.git"}
 
 [compat]
 CausalDynamics = "0.10"
 CausalTargeted = "0.9.3"
+CausalMediation = "0.3.7"
 DAGMakie = "0.5"
 DataFrames = "1"
 Documenter = "1"
