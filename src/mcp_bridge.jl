@@ -228,6 +228,7 @@ function _dispatch_tool(session::WorkbenchAgentSession, name::AbstractString, ar
         return (;
             status = string(est.status),
             estimator = string(est.estimator),
+            _workbench_uncertainty(est)...,
             reason = est.reason,
             strategy = string(est.strategy),
             missing_nodes = est.missing_nodes,

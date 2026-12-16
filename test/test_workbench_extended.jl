@@ -151,6 +151,28 @@ import Bonito
             @test sc["estimator"] == "iv_2sls"
             @test isapprox(sc["estimate"], res.estimate; atol = 1e-10)
 
+            if hasproperty(mod.result, :confidence_set)
+                @test sc["confidence_set_method"] == "anderson_rubin_hc1"
+                @test length(sc["confidence_set"]) == 1
+                @test only(res.confidence_set)[1] < 2 < only(res.confidence_set)[2]
+
+                # Exactly orthogonal columns leave the reduced form test defined.
+                weak = DataFrame(Z = repeat([-1., -1., 1., 1.], 30),
+                    A = repeat([-1., 1., -1., 1.], 30))
+                weak.Y = weak.Z + 2weak.A + 0.2 .* weak.Z .* weak.A
+                wire = workbench_data_payload(iv_dag, weak; estimator = :iv_2sls, instrument = :Z)
+                @test wire.estimation.wald_status == :unavailable
+                @test isnothing(wire.estimation.estimate)
+                @test isnothing(wire.estimation.ci_low)
+                tails = Bonito.JSON.parse(Bonito.JSON.json(wire.estimation.confidence_set))
+                @test length(tails) == 2
+                @test isnothing(first(tails)[1]) && isnothing(last(tails)[2])
+            else
+                # CausalTargeted 0.9.5 supplies only the Wald interval.
+                @test isnothing(res.confidence_set)
+                @test isnothing(sc["confidence_set_method"])
+            end
+
             # Exclusion-restriction violation (Z -> Y) must block
             bad_iv = deepcopy(iv_dag)
             apply_command!(bad_iv, AddEdge(NodeID("Z"), NodeID("Y")))
@@ -190,10 +212,27 @@ import Bonito
             @test res.strategy === :frontdoor
             @test res.certificate !== nothing && res.certificate.identifiable
             @test isapprox(res.estimate, 1.2; atol = 0.25)
-            @test isfinite(res.se) && res.se > 0.0
-            @test res.ci_low < res.estimate < res.ci_high
+            if hasproperty(run_frontdoor_estimator(df, :Y, :A, :M), :score_diagnostics)
+                @test res.inference_status === :available
+                @test isfinite(res.se) && res.se > 0.0
+                @test res.ci_low < res.estimate < res.ci_high
+            else
+                @test res.inference_status === :unchecked_score
+                @test isnothing(res.se) && isnothing(res.ci_low) && isnothing(res.ci_high)
+            end
             @test Meta.parseall(res.code) isa Expr
             @test occursin("run_frontdoor_estimator", res.code)
+
+            # The bridge must never expose a Wald interval for a modified score.
+            guarded = estimate_from_workbench(fd_dag, DataFrame(; A, M = 2A, Y);
+                estimator = :frontdoor, mediator = :M)
+            if res.inference_status === :unchecked_score
+                @test guarded.inference_status === :unchecked_score
+            else
+                @test guarded.inference_status === :modified_score
+                @test guarded.score_diagnostics.scale == 1
+            end
+            @test isnothing(guarded.ci_low) && isnothing(guarded.se)
 
             conditioned = deepcopy(fd_dag)
             apply_command!(conditioned, AddNode(NodeID("X"), "Other"))
@@ -335,24 +374,24 @@ import Bonito
             @test all(isfinite, rpv.se)
             @test all(rpv.ci_lower .<= rpv.estimates .<= rpv.ci_upper)
 
-            # Verify exact FPC (1 - m/n) shrinks SE relative to with-replacement (s / sqrt(m))
             sc_rpv = sim_exact.scenarios[:random_per_visit]
             m = 50
             n = 100
-            fpc_factor = sqrt(1.0 - m / n)
             for t in 2:5
                 obs_t = view(sc_rpv.mask.observed, :, t)
                 y_obs = Float64.(sc_rpv.data[obs_t, sc_rpv.outcomes[t]])
                 if meth === :wov
-                    se_wr = std(y_obs; corrected = true) / sqrt(m)
+                    variance = (1 - m / n) * var(y_obs) / m
                 else
-                    pred_obs = Float64.(sc_rpv.data[obs_t, sc_rpv.predictions[t]])
-                    lam = cov(y_obs, pred_obs) / var(pred_obs)
-                    se_wr = std(y_obs .- lam .* pred_obs; corrected = true) / sqrt(m)
+                    pred_all = sc_rpv.data[!, sc_rpv.predictions[t]]
+                    pred_obs = pred_all[obs_t]
+                    λ = cov(y_obs, pred_obs) / var(pred_obs)
+                    σ² = var(y_obs .- λ .* pred_obs) * (m - 1) / (m - 2)
+                    slope_factor = (mean(pred_all) - mean(pred_obs))^2 / ((m - 1) * var(pred_obs))
+                    variance = σ² * ((1 - m / n) / m + slope_factor)
                 end
                 @test rpv.se[t] > 0.0
-                @test rpv.se[t] < se_wr
-                @test isapprox(rpv.se[t], fpc_factor * se_wr; atol = 1e-12)
+                @test rpv.se[t]^2 ≈ variance
             end
 
             # :common_panel under :exact
@@ -383,9 +422,17 @@ import Bonito
             observed = view(sc.mask.observed, :, 2)
             m, n = count(observed), length(observed)
             y = Float64.(sc.data[observed, sc.outcomes[2]])
-            pred = sc.data[observed, sc.predictions[2]]
-            λ = meth === :wov ? 0.0 : cov(y, pred) / var(pred)
-            @test cp_exp.se[2] ≈ sqrt((1 - m / n) * var(y .- λ .* pred) / m)
+            d = cp_exp.interval_diagnostics[2]
+            @test d.fpc ≈ 1 - m / n
+            @test d.residual_df == m - (meth === :wov ? 1 : 2)
+            if meth === :wov
+                @test cp_exp.se[2]^2 ≈ (1 - m / n) * var(y) / m
+            else
+                pred = sc.data[observed, sc.predictions[2]]
+                λ = cov(y, pred) / var(pred)
+                σ² = var(y .- λ .* pred) * (m - 1) / (m - 2)
+                @test cp_exp.se[2]^2 ≈ σ² * ((1 - m / n) / m + d.slope_variance_factor)
+            end
             unsupported_correction = compare_observation_designs(
                 sim_exp; method = meth, design_aware = true, correction = :df,
             )

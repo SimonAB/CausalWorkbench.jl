@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Regression-adjusted finite-cohort intervals account for slope uncertainty
+  and residual degrees of freedom. Inspect `interval_diagnostics` by visit.
+  Two distinct sampled predictions leave no residual degrees of freedom
+  for a fitted line. A census still gives the exact cohort mean.
+- The data panel and MCP bridge preserve empty, disconnected and unbounded
+  Anderson–Rubin sets when supplied by CausalTargeted. Workbench withholds
+  weak or undefined Wald intervals and reports why frontdoor uncertainty
+  is unavailable when score checks fail or the installed estimator lacks
+  diagnostics.
+
 ## [0.3.2] - 2026-12-16
 
 ### Added

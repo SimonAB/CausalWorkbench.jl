@@ -18,7 +18,7 @@ the contrast and the estimator's nuisance models.
 |:--|:--|
 | `:lmtp_grid` | Cross-fitted contrast for a feasible additive treatment shift, with backdoor adjustment and a relative effective sample size check. [Díaz et al. (2023)](https://doi.org/10.1080/01621459.2021.1955691). |
 | `:discrete_lmtp` | Cross-fitted static contrast between observed `treat_val` and `control_val`, with backdoor adjustment and an arm support check. [Díaz et al. (2023)](https://doi.org/10.1080/01621459.2021.1955691). |
-| `:iv_2sls` | Linear 2SLS slope with HC1 standard errors. A graphical IV certificate checks relevance and exclusion on the assumed graph. The fit reports a weak first-stage warning. [Brito and Pearl (2002)](https://escholarship.org/uc/item/0gj1b2nx). |
+| `:iv_2sls` | Linear 2SLS slope with HC1 standard errors. A graphical IV certificate checks relevance and exclusion on the assumed graph. The panel reports the Anderson–Rubin confidence set and withholds the ordinary interval when the first stage is weak. [Brito and Pearl (2002)](https://escholarship.org/uc/item/0gj1b2nx). |
 | `:mediation` | Interventional direct, indirect and total effects of a bounded additive shift via one observed mediator. [Díaz and Hejazi (2020)](https://doi.org/10.1111/rssb.12362). |
 | `:frontdoor` | One-step frontdoor estimate for one observed mediator. A binary 0/1 exposure targets the static contrast. A continuous exposure targets an average causal derivative. The Workbench requires an empty conditioning set for this route. [Pearl (1995)](https://doi.org/10.1093/biomet/82.4.669), [Fulcher et al. (2020), Theorem 1 for binary treatment](https://doi.org/10.1111/rssb.12345). |
 | `:proximal_2sls` | Contrast between `treat_val` and `control_val` under a linear outcome bridge. Declare the latent confounders and supply treatment- and outcome-inducing proxies as `nce` and `nco`. Identification additionally depends on bridge existence and proxy information. See [Tchetgen Tchetgen et al. (2024)](https://doi.org/10.1214/23-STS911) for the proximal bridge framework. |
@@ -48,8 +48,24 @@ Y = 2 .* A .+ 0.8 .* u .+ 0.4 .* εy
 df = DataFrame(; Z, A, Y)
 fit = estimate_from_workbench(state, df; estimator = :iv_2sls, instrument = :Z)
 @assert fit.status === :estimated
-(; fit.estimate, fit.ci_low, fit.ci_high, fit.reason)
+(; fit.estimate, fit.confidence_set, fit.wald_status, fit.reason)
 ```
+
+The [Anderson–Rubin test](https://doi.org/10.1111/ectj.12015) asks which
+effect sizes remain compatible with the instrument. A confidence set can
+contain two disjoint tails or extend without bound. The browser displays
+these regions separately. The JSON representation uses `null` for an infinite
+endpoint, `[]` for an empty set and a single `null` for an unavailable set.
+A near-zero first stage can leave the point estimate undefined.
+
+For frontdoor estimation, a numerical bound on a probability, scale or
+density ratio can change the estimated score. When this happens the panel
+displays the point estimate and a warning. Inspect `score_diagnostics` in
+Julia for the number of affected evaluations. When exposure and mediator
+are continuous, the panel also withholds ordinary intervals if the Gaussian
+derivative weight lacks a second moment under the fitted model. See the
+[CausalTargeted design tutorial](https://simonab.github.io/CausalTargeted.jl/dev/tutorial-designs/)
+for the calculation and the separate linear model.
 
 See [the estimation API](@ref workbench-estimation-api)
 for the call signature. The browser data panel and the `estimate` MCP tool

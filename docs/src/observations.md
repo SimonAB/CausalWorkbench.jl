@@ -217,11 +217,11 @@ four follow-ups:
 
 Use `observation_design_summary` to inspect expected counts and pairwise
 overlap before running a simulation. Setting `budget_mode = :exact` models
-sampling a predetermined count without replacement at each follow-up; because
-without-replacement draws induce dependence between subjects, exact-budget
-designs are restricted to design summaries until design-aware variance
-estimation is available. Supported inference uses independent Bernoulli
-recording per subject (`budget_mode = :expected`).
+sampling a predetermined count without replacement at each follow-up.
+Without-replacement draws induce dependence between subjects. The default
+visit-wise inference requires independent subjects and is available for the
+supported Bernoulli designs (`budget_mode = :expected`). The finite-cohort
+option below handles exact-budget independent visits and common panels.
 
 ```julia
 using CausalWorkbench
@@ -257,19 +257,46 @@ enables simple random sampling without replacement for exact independent visits
 and for common panels under either budget mode. An expected-budget common panel
 uses the same formula conditional on its realised size. At a visit with `m`
 sampled subjects out of `n`, the variance estimate is the sample variance divided
-by `m`, multiplied by the finite-population correction `1 - m/n`. With synthetic
-predictions and `:va_ppi_f` or `:va_ppi_m`, the calculation uses regression
-residuals and a plug-in slope. Both method labels use the same regression
-adjustment in this path. See [Cochran, *Sampling Techniques*, 3rd ed.,
-Chapters 2 and 7](https://www.wiley.com/en-us/Sampling+Techniques%2C+3rd+Edition-p-9780471162407).
+by `m`, multiplied by the finite-population correction `1 - m/n`. The WOV
+interval uses a Student t reference with `m - 1` degrees of freedom. Its
+coverage for a given finite cohort is approximate. See [Cochran,
+*Sampling Techniques*, 3rd ed., Chapter 2](https://www.wiley.com/en-us/Sampling+Techniques%2C+3rd+Edition-p-9780471162407).
 
-A fully observed visit has zero sampling variance for its cohort mean.
-The table's `truth` field still contains the generating population mean.
+With a score available for every cohort member, both `:va_ppi_f` and
+`:va_ppi_m` select the same regression-adjusted calculation in this path.
+Let ``\bar x_s`` and ``\bar x_N`` be the sampled and cohort-wide score means,
+and let ``\widehat\beta`` and ``\mathrm{SSE}`` be the slope and residual sum
+of squares from regressing sampled outcomes on scores with an intercept.
+The adjusted mean is ``\bar y_s+\widehat\beta(\bar x_N-\bar x_s)``. Its
+estimated prediction error variance is
+
+```math
+\frac{\mathrm{SSE}}{m-2}
+\left[\frac{1-m/n}{m}
++\frac{(\bar x_N-\bar x_s)^2}{\sum_{i\in s}(x_i-\bar x_s)^2}\right].
+```
+
+The second term in brackets accounts for slope uncertainty when the sample
+and cohort score means differ. The Student t reference has `m - 2` residual
+degrees of freedom. It follows from a model with a linear conditional mean
+and independent, homoskedastic Gaussian outcome errors given the cohort scores
+and sampled set. For binary outcomes the interval is a working approximation.
+See [Royall and Cumberland (1981), *JASA* 76, 924–930](https://doi.org/10.1080/01621459.1981.10477742)
+and [the derivation in their proceedings paper, §2.1, Eq. (2.2)](https://www.asasrms.org/Proceedings/papers/1979_030.pdf).
+
+Inspect `interval_diagnostics` for the interval method, sample size,
+residual degrees of freedom and contribution from slope uncertainty. A cohort-wide
+constant score uses the unadjusted calculation. In a partial sample, regression
+adjustment requires at least three observations and variation in sampled scores.
+The unadjusted calculation requires at least two observations. If any visit
+has insufficient support or no estimable residual variation, the comparison
+returns `status = :blocked` and the reason. A fully observed visit, including a
+one-subject cohort, directly determines its cohort mean and has zero sampling
+variance. The table's `truth` field contains the generating population mean.
 Intervals are marginal by visit. Common-panel selection induces covariance
 between visits, so this path accepts only single-visit means with
 `correction = :none`. Joint targets and repeated-simulation coverage still
 require their own design-aware calculations.
-
 
 ### Export offline widgets and read-only MCP summaries
 

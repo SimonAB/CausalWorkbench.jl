@@ -1,6 +1,76 @@
 # SPDX-License-Identifier: MIT
 
 @testset "Observation designs under a budget" begin
+    @testset "Finite-cohort interval eligibility and slope uncertainty" begin
+        function interval(x, y, sample; method = :va_ppi_f, level = 0.95)
+            observed = falses(length(y), 1)
+            observed[sample, 1] .= true
+            scenario = (;
+                mask = (; observed), data = DataFrame(; x, y),
+                outcomes = [:y], predictions = [:x],
+                realised_followup_cost = length(sample), expected_pairs_between_followups = 0,
+                mar_violated = false,
+            )
+            return CausalWorkbench._design_aware_visit_means(scenario, :common_panel, method, level)
+        end
+
+        x = [0.0, 1.0, 2.0, 3.0, 9.0]
+        y = [0.0, 2.0, 3.0, missing, missing]
+        fit = interval(x, y, 1:3)
+        diagnostic = only(fit.interval_diagnostics)
+        @test fit.status === :ok
+        @test only(fit.estimates) ≈ 14 / 3
+        @test diagnostic.interval_method === :linear_prediction_t
+        @test diagnostic.residual_df == 1
+        @test diagnostic.slope_variance_factor ≈ 2
+        @test only(fit.se)^2 ≈ (1 / 6) * ((1 - 3 / 5) / 3 + 2)
+        @test (only(fit.ci_upper) - only(fit.estimates)) / only(fit.se) ≈ 12.7062 rtol = 1e-5
+        @test interval(1e-9 .* x, y, 1:3; method = :va_ppi_m).se ≈ fit.se
+        @test interval(UInt.(9 .- x), y, 1:3).se ≈ fit.se
+        @test interval(x, y, 1:3; level = prevfloat(1.0)).status === :ok
+
+        undersized = interval(x, y, 1:2)
+        @test undersized.status === :blocked
+        @test undersized.ci_lower === nothing
+        @test only(undersized.interval_diagnostics).residual_df == 0
+        @test occursin("positive residual degrees of freedom", undersized.reason)
+
+        rank_deficient = interval([0.0, 0, 0, 2, 3], y, 1:3)
+        @test rank_deficient.status === :blocked
+        @test occursin("no variation in sampled predictions", rank_deficient.reason)
+        extrapolation = interval(x, [0.0, 1, 2, missing, missing], 1:3)
+        @test extrapolation.status === :blocked
+        @test occursin("no estimable residual variation", extrapolation.reason)
+
+        constant = interval(fill(0.3, 5), y, 1:2)
+        wov = interval(x, y, 1:2; method = :wov)
+        @test constant.se == wov.se
+        @test only(constant.interval_diagnostics).interval_method === :intercept_only_t
+        @test only(wov.interval_diagnostics).residual_df == 1
+        @test only(wov.se)^2 ≈ 0.6
+        @test (only(wov.ci_upper) - only(wov.estimates)) / only(wov.se) ≈ 12.7062 rtol = 1e-5
+        @test interval(x, fill(0.1, 5), 1:3; method = :wov).status === :blocked
+        @test interval(x, y, 1:0).status === :blocked
+
+        census = interval([missing], [2.0], 1:1)
+        @test census.status === :ok
+        @test census.estimates == census.ci_lower == census.ci_upper == [2.0]
+        @test only(census.se) == 0
+        @test only(census.interval_diagnostics).interval_method === :census
+        @test only(census.interval_diagnostics).residual_df === nothing
+
+        sim = simulate_observation_designs(; n = 12, budget = 8, budget_mode = :exact)
+        comparison = compare_observation_designs(sim; method = :va_ppi_f, design_aware = true)
+        for design in (:random_per_visit, :common_panel)
+            result = comparison.scenarios[design]
+            @test result.status === :blocked
+            @test result.estimates === nothing
+            @test result.interval_diagnostics[1].interval_method === :census
+            @test all(d -> d.residual_df == 0 && d.status === :blocked,
+                result.interval_diagnostics[2:end])
+        end
+    end
+
     @testset "Input validation" begin
         @test_throws ArgumentError observation_design_summary(; n = 0)
         @test_throws ArgumentError observation_design_summary(; visits = 1)

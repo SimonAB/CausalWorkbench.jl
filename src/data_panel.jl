@@ -75,6 +75,7 @@ function workbench_data_payload(
         est_wire = (;
             status = string(est.status),
             estimator = string(est.estimator),
+            _workbench_uncertainty(est)...,
             inference_status = isnothing(inference_status) ? nothing : string(inference_status),
             nde = _json_float(get(est, :nde, nothing)),
             nie = _json_float(get(est, :nie, nothing)),

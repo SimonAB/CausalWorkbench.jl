@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 
+import Distributions
+
 const _OBSERVATION_DESIGN_ORDER = (
     :random_per_visit,
     :common_panel,
@@ -522,78 +524,127 @@ function _rebind_design_target(binding, target_obj)
     )
 end
 
-function _design_aware_visit_means(
-    sc,
-    design::Symbol,
-    method::Symbol,
-    level::Float64,
-)
-    n, visits = size(sc.mask.observed)
-    variance_method = design === :common_panel ? :single_selection_panel : :srswor_fpc
-    alpha = 1.0 - level
+function _blocked_design_comparison(sc, design, reason; interval_diagnostics = nothing)
+    return (;
+        design,
+        status = :blocked,
+        variance_method = nothing,
+        reason,
+        realised_followup_cost = sc.realised_followup_cost,
+        expected_pairs_between_followups = sc.expected_pairs_between_followups,
+        mar_violated = sc.mar_violated,
+        estimates = nothing,
+        se = nothing,
+        ci_lower = nothing,
+        ci_upper = nothing,
+        ess = nothing,
+        max_weight = nothing,
+        contributing = nothing,
+        empirical_coverage = nothing,
+        payload = nothing,
+        interval_diagnostics,
+    )
+end
 
-    estimates = Vector{Float64}(undef, visits)
-    se = Vector{Float64}(undef, visits)
-    ci_lower = Vector{Float64}(undef, visits)
-    ci_upper = Vector{Float64}(undef, visits)
-    ess = Vector{Float64}(undef, visits)
-    max_weight = Vector{Float64}(undef, visits)
-    contributing = Vector{Int}(undef, visits)
+function _finite_cohort_visit_interval(sc, t, method, level)
+    observed = view(sc.mask.observed, :, t)
+    n, m = length(observed), count(observed)
+    fpc = (n - m) / n
+    diagnostics = (;
+        visit = t, cohort_size = n, sampled = m, fpc,
+        status = :ok, reason = nothing, interval_method = :census,
+        residual_df = nothing, slope_variance_factor = 0.0,
+    )
+    blocked(d, reason) = (;
+        diagnostics = merge(d, (; status = :blocked, reason)),
+        estimate = nothing, se = nothing, ci_lower = nothing, ci_upper = nothing,
+    )
+    m == 0 && return blocked(merge(diagnostics, (; interval_method = nothing)),
+        "Visit $t has no observed subjects.")
 
-    use_ppi = method in (:va_ppi_f, :va_ppi_m) && !isempty(sc.predictions)
-
-    for t in 1:visits
-        obs_t = view(sc.mask.observed, :, t)
-        m_t = count(obs_t)
-        if m_t < 2
-            return (;
-                design,
-                status = :blocked,
-                variance_method = nothing,
-                reason = "Design-aware variance requires at least 2 observed subjects at visit $t (got $m_t).",
-                realised_followup_cost = sc.realised_followup_cost,
-                expected_pairs_between_followups = sc.expected_pairs_between_followups,
-                mar_violated = sc.mar_violated,
-                estimates = nothing,
-                se = nothing,
-                ci_lower = nothing,
-                ci_upper = nothing,
-                ess = nothing,
-                max_weight = nothing,
-                contributing = nothing,
-                empirical_coverage = nothing,
-                payload = nothing,
-            )
-        end
-
-        y_col = sc.data[!, sc.outcomes[t]]
-        y_obs = Float64[Float64(y_col[i]) for i in 1:n if obs_t[i]]
-        if use_ppi && m_t < n
-            pred_all = sc.data[!, sc.predictions[t]]
-            pred_obs = pred_all[obs_t]
-            var_pred = var(pred_obs)
-            λ = var_pred > 1e-12 ? cov(y_obs, pred_obs) / var_pred : 0.0
-            est_t = mean(y_obs) - λ * (mean(pred_obs) - mean(pred_all))
-            s2_t = var(y_obs .- λ .* pred_obs)
-        else
-            est_t = mean(y_obs)
-            s2_t = var(y_obs)
-        end
-        # Under common-probability Bernoulli selection, conditioning on m_t
-        # also gives a simple random sample without replacement.
-        var_t = (1.0 - m_t / n) * s2_t / m_t
-        ess[t] = Float64(m_t)
-        max_weight[t] = n / m_t
-
-        se_t = sqrt(max(0.0, var_t))
-        lwr_t, upr_t = CausalTargeted.wald_ci(est_t, se_t; alpha)
-        estimates[t] = est_t
-        se[t] = se_t
-        ci_lower[t] = lwr_t
-        ci_upper[t] = upr_t
-        contributing[t] = m_t
+    y = Float64.(sc.data[observed, sc.outcomes[t]])
+    estimate = mean(y)
+    if m == n
+        return (; diagnostics, estimate, se = 0.0, ci_lower = estimate, ci_upper = estimate)
     end
 
+    x = nothing
+    if method in (:va_ppi_f, :va_ppi_m)
+        if t > length(sc.predictions)
+            return blocked(merge(diagnostics, (; interval_method = :linear_prediction_t)),
+                "Visit $t requires a cohort-wide prediction column for regression adjustment.")
+        end
+        scores = sc.data[!, sc.predictions[t]]
+        if !all(v -> v isa Real && isfinite(v), scores)
+            return blocked(merge(diagnostics, (; interval_method = :linear_prediction_t)),
+                "Visit $t requires finite predictions for every cohort member.")
+        end
+        x = convert(Vector{Float64}, scores)
+    end
+    adjusted = x !== nothing && !all(==(first(x)), x)
+    residual_df = m - (adjusted ? 2 : 1)
+    interval_method = adjusted ? :linear_prediction_t : :intercept_only_t
+    diagnostics = merge(diagnostics, (;
+        interval_method, residual_df, slope_variance_factor = adjusted ? nothing : 0.0,
+    ))
+    required = adjusted ? 3 : 2
+    residual_df > 0 || return blocked(diagnostics,
+        "Visit $t has $m observed subjects and requires at least $required for positive residual degrees of freedom.")
+
+    centred_y = y .- first(y)
+    centred_y .-= mean(centred_y)
+    residuals = centred_y
+    slope_variance_factor = 0.0
+    if adjusted
+        sampled_x = x[observed]
+        # Centre relative to a sampled value before scaling. This preserves
+        # invariance to the score's location and units in the slope calculation.
+        shifted_x = sampled_x .- first(sampled_x)
+        scale = maximum(abs, shifted_x)
+        scale > 0 || return blocked(diagnostics,
+            "Visit $t has no variation in sampled predictions despite variation in the cohort.")
+        scaled_x = shifted_x ./ scale
+        x_mean = mean(scaled_x)
+        centred_x = scaled_x .- x_mean
+        sxx = sum(abs2, centred_x)
+        imbalance = mean((x .- first(sampled_x)) ./ scale) - x_mean
+        slope = dot(centred_x, centred_y) / sxx
+        estimate += slope * imbalance
+        residuals = centred_y .- slope .* centred_x
+        slope_variance_factor = abs2(imbalance) / sxx
+        diagnostics = merge(diagnostics, (; slope_variance_factor))
+    end
+
+    residual_norm = LinearAlgebra.norm(residuals)
+    if residual_norm <= (eps(Float64) * m) * LinearAlgebra.norm(centred_y)
+        return blocked(diagnostics,
+            "Visit $t has no estimable residual variation for a non-census interval.")
+    end
+
+    # Royall and Cumberland (1979), Eq. (2.2), scaled to a cohort mean.
+    # Conditional on the cohort scores and sampled set, an independent Gaussian
+    # working model gives a Student t pivot for this prediction error.
+    se = residual_norm * sqrt((fpc / m + slope_variance_factor) / residual_df)
+    halfwidth = Distributions.cquantile(Distributions.TDist(residual_df), (1 - level) / 2) * se
+    ci_lower, ci_upper = estimate - halfwidth, estimate + halfwidth
+    if !(isfinite(ci_lower) && isfinite(ci_upper) && ci_lower < ci_upper)
+        return blocked(diagnostics, "Visit $t has no numerically usable non-census interval.")
+    end
+    return (; diagnostics, estimate, se, ci_lower, ci_upper)
+end
+
+function _design_aware_visit_means(sc, design::Symbol, method::Symbol, level::Float64)
+    n, visits = size(sc.mask.observed)
+    fits = [_finite_cohort_visit_interval(sc, t, method, level) for t in 1:visits]
+    interval_diagnostics = [fit.diagnostics for fit in fits]
+    blocked = findfirst(d -> d.status === :blocked, interval_diagnostics)
+    if blocked !== nothing
+        return _blocked_design_comparison(sc, design, interval_diagnostics[blocked].reason;
+            interval_diagnostics)
+    end
+
+    variance_method = design === :common_panel ? :single_selection_panel : :srswor_fpc
+    contributing = [d.sampled for d in interval_diagnostics]
     return (;
         design,
         status = :ok,
@@ -602,15 +653,16 @@ function _design_aware_visit_means(
         realised_followup_cost = sc.realised_followup_cost,
         expected_pairs_between_followups = sc.expected_pairs_between_followups,
         mar_violated = sc.mar_violated,
-        estimates,
-        se,
-        ci_lower,
-        ci_upper,
-        ess,
-        max_weight,
+        estimates = Float64[fit.estimate for fit in fits],
+        se = Float64[fit.se for fit in fits],
+        ci_lower = Float64[fit.ci_lower for fit in fits],
+        ci_upper = Float64[fit.ci_upper for fit in fits],
+        ess = Float64.(contributing),
+        max_weight = n ./ contributing,
         contributing,
         empirical_coverage = nothing,
         payload = nothing,
+        interval_diagnostics,
     )
 end
 
@@ -631,6 +683,15 @@ When `design_aware = true` and `target === :visit_means`:
   :single_selection_panel`). Under both budget modes the marginal variance uses
   FPC ``1 - m / n`` conditional on the realised panel size. These are pointwise
   intervals for finite-cohort means and require `correction = :none`.
+
+For `:wov`, the interval uses a Student t critical value with `m - 1` degrees
+of freedom. Both VA-PPI labels use the same linear prediction interval with
+`m - 2` residual degrees of freedom and an additional term for estimated slope
+uncertainty. Its t reference assumes independent homoskedastic Gaussian errors
+conditional on the cohort scores and sampled set. Cohort-wide constant scores
+use the intercept-only calculation. `interval_diagnostics` records the method,
+residual degrees of freedom, and any reason a non-census interval was withheld
+for each visit. A census directly determines the realised cohort mean.
 
 Supported `target` values are `:visit_means` (`VisitMeans()`, default),
 `:pair_transition` (`VisitPairTransition(from, to)`), and
@@ -668,25 +729,8 @@ function compare_observation_designs(
                 results[design] = _design_aware_visit_means(sc, design, method, level)
                 continue
             end
-            results[design] = (;
-                design,
-                status = :blocked,
-                variance_method = nothing,
-                reason = eligible ?
-                    "Design-aware visit means only support correction = :none." : sc.note,
-                realised_followup_cost = sc.realised_followup_cost,
-                expected_pairs_between_followups = sc.expected_pairs_between_followups,
-                mar_violated = sc.mar_violated,
-                estimates = nothing,
-                se = nothing,
-                ci_lower = nothing,
-                ci_upper = nothing,
-                ess = nothing,
-                max_weight = nothing,
-                contributing = nothing,
-                empirical_coverage = nothing,
-                payload = nothing,
-            )
+            reason = eligible ? "Design-aware visit means only support correction = :none." : sc.note
+            results[design] = _blocked_design_comparison(sc, design, reason)
             continue
         end
 
@@ -711,6 +755,7 @@ function compare_observation_designs(
                 contributing = nothing,
                 empirical_coverage = nothing,
                 payload,
+                interval_diagnostics = nothing,
             )
         else
             results[design] = (;
@@ -730,6 +775,7 @@ function compare_observation_designs(
                 contributing = Int[s.contributing for s in fit.diagnostics.support],
                 empirical_coverage = nothing,
                 payload,
+                interval_diagnostics = nothing,
             )
         end
     end

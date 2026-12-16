@@ -483,9 +483,16 @@ function _estimate_iv_workbench(
         identification = cert,
     )
     code = _to_iv_code(out_col, trt_col, inst_col, adj_cols)
-    reason = res.weak_instrument_warning ?
-        "Estimated via 2SLS under validated instrumental-variable certificate (weak instrument warning: first_stage_f=$(round(res.first_stage_f; digits = 2)) < 10)." :
-        "Estimated via 2SLS under validated instrumental-variable certificate."
+    # Older CausalTargeted releases can supply only the Wald result.
+    wald = get(res, :wald_status, res.weak_instrument_warning ? :weak_instrument : :available)
+    sets = get(res, :confidence_set, nothing)
+    reason = if wald === :available
+        "Estimated via 2SLS under the instrumental-variable certificate."
+    else
+        warning = wald === :unavailable ? "No unique 2SLS estimate." : "Weak instrument (first-stage F = $(round(res.first_stage_f; digits = 2)))."
+        warning * (isnothing(sets) ? " Wald interval withheld. Update CausalTargeted for Anderson–Rubin inference." :
+            " Use the Anderson–Rubin confidence set. The Wald interval is withheld.")
+    end
 
     return (;
         status = :estimated,
@@ -496,10 +503,15 @@ function _estimate_iv_workbench(
         missing_nodes = String[],
         adjustment_cols = adj_cols,
         shift_delta = nothing,
-        estimate = Float64(res.estimate),
-        se = Float64(res.se),
-        ci_low = Float64(res.ci_lower),
-        ci_high = Float64(res.ci_upper),
+        estimate = ismissing(res.estimate) ? nothing : Float64(res.estimate),
+        se = wald === :available ? res.se : nothing,
+        ci_low = wald === :available ? res.ci_lower : nothing,
+        ci_high = wald === :available ? res.ci_upper : nothing,
+        wald_status = wald,
+        inference_status = isnothing(sets) ? wald : :available,
+        confidence_set = sets,
+        confidence_set_method = get(res, :confidence_set_method, nothing),
+        confidence_level = get(res, :confidence_level, nothing),
         relative_ess = nothing,
         positivity_warning = false,
         code,
@@ -608,21 +620,29 @@ function _estimate_frontdoor_workbench(
     )
     code = _to_frontdoor_code(out_col, trt_col, med_col, adj_cols)
 
+    status = get(res, :inference_status, :unchecked_score)
+    available = status === :available
     return (;
         status = :estimated,
         estimator = :frontdoor,
-        reason = "Estimated via frontdoor EIF under validated frontdoor certificate.",
+        inference_status = status,
+        score_diagnostics = get(res, :score_diagnostics, nothing),
+        gaussian_ratio_index = get(res, :gaussian_ratio_index, nothing),
+        reason = available ? "Estimated via the frontdoor criterion." :
+            status === :unstable_density_ratio ? "The fitted Gaussian derivative weight lacks a finite second moment. Ordinary interval withheld." :
+            status === :modified_score ? "Numerical safeguards changed the frontdoor score. Check overlap. Ordinary interval withheld." :
+            "Score diagnostics unavailable. Update CausalTargeted for frontdoor inference.",
         strategy = cert.strategy,
         certificate = cert,
         missing_nodes = String[],
         adjustment_cols = adj_cols,
         shift_delta = nothing,
         estimate = Float64(res.estimate),
-        se = Float64(res.se),
-        ci_low = Float64(res.ci_lower),
-        ci_high = Float64(res.ci_upper),
+        se = available ? res.se : nothing,
+        ci_low = available ? res.ci_lower : nothing,
+        ci_high = available ? res.ci_upper : nothing,
         relative_ess = nothing,
-        positivity_warning = false,
+        positivity_warning = status in (:modified_score, :unstable_density_ratio),
         code,
     )
 end
@@ -852,4 +872,20 @@ function to_estimation_julia_code(
     println(io, "    rng = MersenneTwister(", seed, "),")
     println(io, ")")
     return String(take!(io))
+end
+
+
+# JSON null denotes an open end in an interval pair. The outer null means
+# no set was computed, whereas [] means the test rejected every candidate.
+function _workbench_uncertainty(est)
+    pieces = get(est, :confidence_set, nothing)
+    endpoint(x) = isfinite(x) ? x : nothing
+    return (;
+        confidence_set = isnothing(pieces) ? nothing : [(endpoint(a), endpoint(b)) for (a, b) in pieces],
+        confidence_set_method = get(est, :confidence_set_method, nothing),
+        confidence_level = get(est, :confidence_level, nothing),
+        wald_status = get(est, :wald_status, nothing),
+        score_diagnostics = get(est, :score_diagnostics, nothing),
+        gaussian_ratio_index = get(est, :gaussian_ratio_index, nothing),
+    )
 end

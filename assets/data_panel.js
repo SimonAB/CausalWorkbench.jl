@@ -169,7 +169,7 @@ function mountDataPanel(host, reqObs, payloadObs) {
                 estBox.className = "cw-diag cw-diag-warn";
                 estBox.append(html("div", "Estimation blocked by certificate gate", "cw-diag-badge"), html("div", e.reason));
             } else {
-                estBox.className = e.positivity_warning ? "cw-diag cw-diag-warn" : "cw-diag";
+                estBox.className = e.positivity_warning || (e.wald_status && e.wald_status !== "available") ? "cw-diag cw-diag-warn" : "cw-diag";
                 const shift = e.shift_delta === null ? "" : ` (δ = ${e.shift_delta})`;
                 estBox.append(html("div", `${methods[e.estimator]}${shift}`, "cw-diag-badge"));
                 if (e.estimator === "mediation") {
@@ -181,6 +181,14 @@ function mountDataPanel(host, reqObs, payloadObs) {
                     const uncertainty = Number.isFinite(e.se) && Number.isFinite(e.ci_low) && Number.isFinite(e.ci_high)
                         ? ` (SE = ${format(e.se)}, 95% CI [${format(e.ci_low)}, ${format(e.ci_high)}])` : "";
                     estBox.append(html("div", `Estimate = ${format(e.estimate)}${uncertainty}`));
+                }
+                if (Array.isArray(e.confidence_set)) {
+                    const pieces = e.confidence_set.map(([lo, hi]) =>
+                        (lo === null ? "(−∞" : "[" + format(lo)) + ", " +
+                        (hi === null ? "+∞)" : format(hi) + "]"));
+                    const level = Math.round(100 * e.confidence_level);
+                    estBox.append(html("div", level + "% Anderson–Rubin set " +
+                        (pieces.join(" ∪ ") || "∅ (all candidates rejected)")));
                 }
                 const adjustment = `Adjustment {${(e.adjustment_cols || []).join(", ")}}`;
                 const ess = Number.isFinite(e.relative_ess) ? ` · Relative ESS = ${format(e.relative_ess, 3)}` : "";
