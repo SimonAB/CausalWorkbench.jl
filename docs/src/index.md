@@ -1,5 +1,7 @@
 # CausalWorkbench.jl
 
+`CausalWorkbench.jl` is part of the [CDCS](https://simonab.github.io/cdcs/) suite of Julia packages for causal inference in dynamical and complex systems.
+
 **CausalWorkbench.jl** is the interactive causal modelling workbench for
 *Causal Dynamics of Complex Systems*. It extends `DAGMakie.jl`'s browser
 Graph Studio (`dag_studio`).
