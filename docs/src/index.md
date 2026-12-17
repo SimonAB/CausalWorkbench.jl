@@ -1,16 +1,68 @@
 # CausalWorkbench.jl
 
-`CausalWorkbench.jl` is part of the [CDCS](https://simonab.github.io/cdcs/) suite of Julia packages for causal inference in dynamical and complex systems.
+```@raw html
+<div class="cdcs-suite-banner">
+  <div class="cdcs-suite-top">
+    <span class="cdcs-suite-kicker">CDCS Suite · Julia General Registry</span>
+    <div class="cdcs-badges">
+      <span class="cdcs-badge cdcs-badge-interactive">Interactive</span>
+      <span class="cdcs-badge cdcs-badge-structural">Structural</span>
+      <span class="cdcs-badge cdcs-badge-dynamical">Dynamical</span>
+      <span class="cdcs-badge cdcs-badge-observable">Observable</span>
+    </div>
+  </div>
+  <p><strong>CausalWorkbench.jl</strong> is part of the <a href="https://simonab.github.io/cdcs/">CDCS</a> suite of Julia packages for causal inference in dynamical and complex systems. It extends <code>DAGMakie.jl</code>'s browser Graph Studio (<code>dag_studio</code>) with temporal unrolling, shared-<code>U</code> simulation, six estimation routes, Quarto widgets, and an MCP agent bus.</p>
+  <div class="cdcs-suite-links">
+    <a class="cdcs-suite-portal" href="https://simonab.github.io/cdcs/">CDCS Portal →</a>
+    <a href="https://simonab.github.io/CausalDynamics.jl/dev/">CausalDynamics.jl</a>
+    <a href="https://simonab.github.io/CausalTargeted.jl/dev/">CausalTargeted.jl</a>
+    <a href="https://simonab.github.io/CausalMediation.jl/dev/">CausalMediation.jl</a>
+    <a href="https://simonab.github.io/DAGMakie.jl/dev/">DAGMakie.jl</a>
+    <a href="https://simonab.github.io/causal-dynamics-book/">CDCS Book</a>
+  </div>
+</div>
 
-**CausalWorkbench.jl** is the interactive causal modelling workbench for
-*Causal Dynamics of Complex Systems*. It extends `DAGMakie.jl`'s browser
-Graph Studio (`dag_studio`).
+<div class="cdcs-install-box">
+  <div class="cdcs-install-header"><span>Julia REPL · Install</span><span>Julia 1.13+</span></div>
+  <pre><code>using Pkg; Pkg.add("CausalWorkbench")</code></pre>
+</div>
+```
 
-How does an intervention change a trajectory when effects carry over between
-occasions? Start with [Follow an intervention through time](tutorial-temporal.md) to build
-a lagged graph, check a trajectory against its equations and explore it in a
-browser. The [user guide](guide.md) covers live Studio sessions and static
-exports. The [API reference](api.md) specifies the model and widget interfaces.
+```@raw html
+<div class="cdcs-card-grid">
+  <div class="cdcs-card">
+    <span class="cdcs-card-kicker">Tutorial</span>
+    <div class="cdcs-card-title">Follow an intervention through time</div>
+```
+
+Build a lagged graph, check a trajectory against its equations, and explore it live in a browser.
+
+[Start the tutorial →](tutorial-temporal.md)
+
+```@raw html
+  </div>
+  <div class="cdcs-card">
+    <span class="cdcs-card-kicker">User Guide</span>
+    <div class="cdcs-card-title">Live Studio &amp; Quarto exports</div>
+```
+
+Configure live browser sessions, shared rooms, estimation routes, and self-contained HTML widgets.
+
+[Read the user guide →](guide.md)
+
+```@raw html
+  </div>
+  <div class="cdcs-card">
+    <span class="cdcs-card-kicker">Reference</span>
+    <div class="cdcs-card-title">API &amp; Observations</div>
+```
+
+Inspect the [API reference](api.md) and [Observation &amp; Measurement](observations.md) workflows.
+
+```@raw html
+  </div>
+</div>
+```
 
 ## Role in the CDCS strata
 

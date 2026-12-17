@@ -10,7 +10,7 @@ makedocs(
     format = Documenter.HTML(
         prettyurls = get(ENV, "CI", nothing) == "true",
         canonical = "https://simonab.github.io/CausalWorkbench.jl",
-        assets = String[],
+        assets = ["assets/cdcs.css"],
         example_size_threshold = 65_536,
     ),
     pages = [
