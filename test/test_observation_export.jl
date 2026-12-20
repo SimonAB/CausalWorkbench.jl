@@ -104,144 +104,142 @@ import CausalTargeted
         @test sanitised.metadata["safe_label"] == "WOV / VA-PPI-F"
     end
 
-    if isdefined(CausalTargeted, :LongitudinalPPISpec)
-        spec_known = CausalTargeted.LongitudinalPPISpec(;
-            outcomes,
-            predictions,
-            times,
-            structurally_observed,
-            observation = CausalTargeted.KnownObservation([:p0, :p1, :p2]),
-            target = CausalTargeted.VisitMeans(),
-            provenance = :synthetic,
-        )
-        binding_known = bind_observations(df, spec_known; id = :animal, node_map)
+    spec_known = CausalTargeted.LongitudinalPPISpec(;
+        outcomes,
+        predictions,
+        times,
+        structurally_observed,
+        observation = CausalTargeted.KnownObservation([:p0, :p1, :p2]),
+        target = CausalTargeted.VisitMeans(),
+        provenance = :synthetic,
+    )
+    binding_known = bind_observations(df, spec_known; id = :animal, node_map)
 
-        spec_logistic = CausalTargeted.LongitudinalPPISpec(;
-            outcomes,
-            predictions,
-            times,
-            structurally_observed,
-            observation = CausalTargeted.LogisticObservation([Symbol[], [:x], [:x]]),
-            target = CausalTargeted.VisitMeanChange(1, 3),
-            provenance = :synthetic,
-        )
-        binding_logistic = bind_observations(df, spec_logistic; id = :animal, node_map)
+    spec_logistic = CausalTargeted.LongitudinalPPISpec(;
+        outcomes,
+        predictions,
+        times,
+        structurally_observed,
+        observation = CausalTargeted.LogisticObservation([Symbol[], [:x], [:x]]),
+        target = CausalTargeted.VisitMeanChange(1, 3),
+        provenance = :synthetic,
+    )
+    binding_logistic = bind_observations(df, spec_logistic; id = :animal, node_map)
 
-        @testset "Widget export from bindings and precomputed scenarios" begin
-            payload_known = observation_payload(binding_known; method = :va_ppi_f)
-            precomputed = [
-                (
-                    name = "Known recording",
-                    binding = binding_known,
-                    payload = payload_known,
-                    design_summary = (; budget_mode = :expected, expected_pairs = 25),
-                    method = :va_ppi_f,
-                    seed = 813,
-                    subjects = [sentinel_id],
-                    ids = [sentinel_id],
-                    influence = [1.23, -1.23],
-                    metadata = Dict("csv_path" => sentinel_path_csv, "dump" => sentinel_path_home),
-                ),
-                (
-                    name = "Logistic change",
-                    binding = binding_logistic,
-                    method = :wov,
-                    seed = 914,
-                    metadata = Dict("notes" => "Source $sentinel_path_rel"),
-                ),
-            ]
-            html = export_observation_widget(
-                precomputed;
-                title = "Cohort Surveillance </script><script>alert(1)",
-                seed = 813,
+    @testset "Widget export from bindings and precomputed scenarios" begin
+        payload_known = observation_payload(binding_known; method = :va_ppi_f)
+        precomputed = [
+            (
+                name = "Known recording",
+                binding = binding_known,
+                payload = payload_known,
+                design_summary = (; budget_mode = :expected, expected_pairs = 25),
                 method = :va_ppi_f,
-            )
+                seed = 813,
+                subjects = [sentinel_id],
+                ids = [sentinel_id],
+                influence = [1.23, -1.23],
+                metadata = Dict("csv_path" => sentinel_path_csv, "dump" => sentinel_path_home),
+            ),
+            (
+                name = "Logistic change",
+                binding = binding_logistic,
+                method = :wov,
+                seed = 914,
+                metadata = Dict("notes" => "Source $sentinel_path_rel"),
+            ),
+        ]
+        html = export_observation_widget(
+            precomputed;
+            title = "Cohort Surveillance </script><script>alert(1)",
+            seed = 813,
+            method = :va_ppi_f,
+        )
 
-            # Zero sentinel leakage anywhere in HTML or embedded JSON
-            for sentinel in (sentinel_id, "PRIVATE_SUBJ_", sentinel_path_csv, sentinel_path_home, sentinel_path_rel)
-                @test !occursin(sentinel, html)
-            end
-
-            # Disabled live-session controls, scenario/method selectors, diagnostics headings
-            @test occursin("disabled=\"disabled\"", html)
-            @test occursin("Import CSV (requires live Julia session)", html)
-            @test occursin("Run custom recording model (requires live Julia session)", html)
-            @test occursin("data-role=\"scenario-select\"", html)
-            @test occursin("data-role=\"method-select\"", html)
-            @test occursin("Declared assumptions", html)
-            @test occursin("Checks on these records", html)
-            @test occursin("Unresolved questions", html)
-            @test occursin("Reproducible Julia code", html)
-
-            m_data = match(r"const data = (\{.*?\});\n"s, html)
-            @test m_data !== nothing
-            json_payload = m_data.captures[1]
-            @test !occursin("</script>", lowercase(json_payload))
-            parsed = Bonito.JSON.parse(json_payload)
-            @test parsed["seed"] == 813
-            @test parsed["requested_method"] == "va_ppi_f"
-            @test haskey(parsed["package_versions"], "CausalWorkbench")
-            @test haskey(parsed["package_versions"], "CausalDynamics")
-            @test haskey(parsed["package_versions"], "CausalTargeted")
-            @test length(parsed["scenarios"]) == 2
-            sc1 = parsed["scenarios"][1]
-            @test sc1["name"] == "Known recording"
-            @test sc1["times"] == [0.0, 2.0, 5.0]
-            @test sc1["mask_summary"]["subjects"] == n
-            @test !isempty(sc1["mappings"]["node_map"])
-            @test !haskey(sc1, "subjects")
-            @test !haskey(sc1, "ids")
-            @test !haskey(sc1, "influence")
-            @test !haskey(sc1["payload"]["comparisons"]["va_ppi_f"]["result"], "ic")
-            @test !haskey(sc1["payload"]["probabilities"], "values")
-
-            # JS syntax check with node if available
-            m_script = match(r"<script>\n(.*?)\n</script>"s, html)
-            @test m_script !== nothing
-            if Sys.which("node") !== nothing
-                mktemp() do js_path, js_io
-                    write(js_io, m_script.captures[1])
-                    close(js_io)
-                    @test success(`node --check $js_path`)
-                end
-            end
-
-            # Execute exported Julia code in a clean Module and verify parity
-            exported_code = sc1["julia_code"]
-            @test Meta.parseall(exported_code) isa Expr
-            @test occursin("CausalWorkbench", exported_code)
-            @test occursin("CausalDynamics", exported_code)
-            @test occursin("CausalTargeted", exported_code)
-            @test occursin("seed = 813", exported_code)
-            clean_mod = Module()
-            Core.eval(clean_mod, :(df = $df))
-            Base.include_string(clean_mod, exported_code)
-            @test clean_mod.result.estimate ≈ payload_known.result.estimate
-            @test clean_mod.result.se ≈ payload_known.result.se
-
-            # Single binding & Vector of Pair inputs & write_observation_widget
-            html_single = export_observation_widget(binding_known; seed = 42)
-            @test occursin("cw-obs-q-", html_single)
-            @test !occursin(sentinel_id, html_single)
-            @test !occursin(sentinel_path_csv, html_single)
-
-            html_pairs = export_observation_widget(["Baseline" => binding_known, "Change" => binding_logistic])
-            @test occursin("Baseline", html_pairs)
-            @test occursin("Change", html_pairs)
-
-            mktemp() do out_path, io
-                close(io)
-                ret = write_observation_widget(out_path, ["Known" => binding_known]; seed = 17)
-                @test ret == out_path
-                @test isfile(out_path)
-                written = read(out_path, String)
-                @test occursin("cw-obs-q-", written)
-                @test !occursin(sentinel_id, written)
-            end
-
-            @test_throws ArgumentError export_observation_widget(Any[])
-            @test_throws ArgumentError export_observation_widget(binding_known; level = 1.5)
-            @test_throws ArgumentError export_observation_widget(binding_known; correction = :bogus)
+        # Zero sentinel leakage anywhere in HTML or embedded JSON
+        for sentinel in (sentinel_id, "PRIVATE_SUBJ_", sentinel_path_csv, sentinel_path_home, sentinel_path_rel)
+            @test !occursin(sentinel, html)
         end
+
+        # Disabled live-session controls, scenario/method selectors, diagnostics headings
+        @test occursin("disabled=\"disabled\"", html)
+        @test occursin("Import CSV (requires live Julia session)", html)
+        @test occursin("Run custom recording model (requires live Julia session)", html)
+        @test occursin("data-role=\"scenario-select\"", html)
+        @test occursin("data-role=\"method-select\"", html)
+        @test occursin("Declared assumptions", html)
+        @test occursin("Checks on these records", html)
+        @test occursin("Unresolved questions", html)
+        @test occursin("Reproducible Julia code", html)
+
+        m_data = match(r"const data = (\{.*?\});\n"s, html)
+        @test m_data !== nothing
+        json_payload = m_data.captures[1]
+        @test !occursin("</script>", lowercase(json_payload))
+        parsed = Bonito.JSON.parse(json_payload)
+        @test parsed["seed"] == 813
+        @test parsed["requested_method"] == "va_ppi_f"
+        @test haskey(parsed["package_versions"], "CausalWorkbench")
+        @test haskey(parsed["package_versions"], "CausalDynamics")
+        @test haskey(parsed["package_versions"], "CausalTargeted")
+        @test length(parsed["scenarios"]) == 2
+        sc1 = parsed["scenarios"][1]
+        @test sc1["name"] == "Known recording"
+        @test sc1["times"] == [0.0, 2.0, 5.0]
+        @test sc1["mask_summary"]["subjects"] == n
+        @test !isempty(sc1["mappings"]["node_map"])
+        @test !haskey(sc1, "subjects")
+        @test !haskey(sc1, "ids")
+        @test !haskey(sc1, "influence")
+        @test !haskey(sc1["payload"]["comparisons"]["va_ppi_f"]["result"], "ic")
+        @test !haskey(sc1["payload"]["probabilities"], "values")
+
+        # JS syntax check with node if available
+        m_script = match(r"<script>\n(.*?)\n</script>"s, html)
+        @test m_script !== nothing
+        if Sys.which("node") !== nothing
+            mktemp() do js_path, js_io
+                write(js_io, m_script.captures[1])
+                close(js_io)
+                @test success(`node --check $js_path`)
+            end
+        end
+
+        # Execute exported Julia code in a clean Module and verify parity
+        exported_code = sc1["julia_code"]
+        @test Meta.parseall(exported_code) isa Expr
+        @test occursin("CausalWorkbench", exported_code)
+        @test occursin("CausalDynamics", exported_code)
+        @test occursin("CausalTargeted", exported_code)
+        @test occursin("seed = 813", exported_code)
+        clean_mod = Module()
+        Core.eval(clean_mod, :(df = $df))
+        Base.include_string(clean_mod, exported_code)
+        @test clean_mod.result.estimate ≈ payload_known.result.estimate
+        @test clean_mod.result.se ≈ payload_known.result.se
+
+        # Single binding & Vector of Pair inputs & write_observation_widget
+        html_single = export_observation_widget(binding_known; seed = 42)
+        @test occursin("cw-obs-q-", html_single)
+        @test !occursin(sentinel_id, html_single)
+        @test !occursin(sentinel_path_csv, html_single)
+
+        html_pairs = export_observation_widget(["Baseline" => binding_known, "Change" => binding_logistic])
+        @test occursin("Baseline", html_pairs)
+        @test occursin("Change", html_pairs)
+
+        mktemp() do out_path, io
+            close(io)
+            ret = write_observation_widget(out_path, ["Known" => binding_known]; seed = 17)
+            @test ret == out_path
+            @test isfile(out_path)
+            written = read(out_path, String)
+            @test occursin("cw-obs-q-", written)
+            @test !occursin(sentinel_id, written)
+        end
+
+        @test_throws ArgumentError export_observation_widget(Any[])
+        @test_throws ArgumentError export_observation_widget(binding_known; level = 1.5)
+        @test_throws ArgumentError export_observation_widget(binding_known; correction = :bogus)
     end
 end

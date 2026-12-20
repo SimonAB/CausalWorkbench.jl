@@ -37,8 +37,9 @@ contract with deterministic mechanisms. To combine two actions, pass for example
 `intervention = [ExecutableIntervention(:shift, :A, 1, 0.5),
 ExecutableIntervention(:do, :L, 2, 1.0)]` for a state containing `:A` and `:L`.
 This shifts `:A` from the first transition and sets `:L` from the second.
-Use the Julia entry point for vector schedules. The browser and MCP simulation
-payload accepts one intervention.
+The browser and MCP simulation payload also accepts multi-action `actions`
+schedules (and falls back to top-level single-action fields when `actions` is
+absent).
 
 ```@docs
 NodeMechanism

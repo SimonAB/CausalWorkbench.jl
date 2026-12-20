@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   weak or undefined Wald intervals and reports why frontdoor uncertainty
   is unavailable when score checks fail or the installed estimator lacks
   diagnostics.
+- `assets/data_panel.js` now uses adaptive decimal endpoint precision
+  (`formatFixed` and `formatDistinct`) so narrow intervals and narrow gaps
+  between disjoint tails (such as `0.00001` and `0.00002`) remain distinct
+  rather than collapsing under fixed four-decimal rounding.
+- `estimation_bridge.jl` and `assets/data_panel.js` propagate
+  `confidence_set_reason` when an Anderson–Rubin confidence set is unavailable.
+- `estimation_bridge.jl` explicitly withholds ordinary frontdoor uncertainty
+  and propagates the explanatory reason when `inference_status === :degenerate_score`.
 
 ## [0.3.2] - 2026-12-16
 

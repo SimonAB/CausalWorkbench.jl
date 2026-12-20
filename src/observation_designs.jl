@@ -624,8 +624,14 @@ function _finite_cohort_visit_interval(sc, t, method, level)
     # Royall and Cumberland (1979), Eq. (2.2), scaled to a cohort mean.
     # Conditional on the cohort scores and sampled set, an independent Gaussian
     # working model gives a Student t pivot for this prediction error.
+    # For df = 1 (standard Cauchy), use the exact complementary quantile
+    # cospi(p) / sinpi(p) because Distributions.cquantile(TDist(1), p)
+    # underflows 1 - p to 1.0 near level = 1.
     se = residual_norm * sqrt((fpc / m + slope_variance_factor) / residual_df)
-    halfwidth = Distributions.cquantile(Distributions.TDist(residual_df), (1 - level) / 2) * se
+    tail_prob = (1 - level) / 2
+    critical = residual_df == 1 ? cospi(tail_prob) / sinpi(tail_prob) :
+        Distributions.cquantile(Distributions.TDist(residual_df), tail_prob)
+    halfwidth = critical * se
     ci_lower, ci_upper = estimate - halfwidth, estimate + halfwidth
     if !(isfinite(ci_lower) && isfinite(ci_upper) && ci_lower < ci_upper)
         return blocked(diagnostics, "Visit $t has no numerically usable non-census interval.")

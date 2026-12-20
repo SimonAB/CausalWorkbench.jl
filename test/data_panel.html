@@ -1,0 +1,179 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT. Open in a browser or run Chromium with --headless --dump-dom. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Data panel browser checks</title>
+<link rel="stylesheet" href="../assets/temporal_panel.css">
+<div id="host" style="width: min(360px, 100%)"></div>
+<pre id="checks">Running browser checks…</pre>
+<script src="../assets/data_panel.js"></script>
+<script>
+async function testDataPanel() {
+    const host = document.getElementById("host");
+    const assert = (condition, message) => {
+        if (!condition) throw new Error(message);
+    };
+    const request = {
+        notify(raw) {
+            request.value = JSON.parse(raw);
+        },
+    };
+    let publish;
+    const basePayload = {
+        has_data: true,
+        falsification: { falsified: false, n_tested: 1, n_violated: 0, n: 120, alpha: 0.05, tests: [] },
+        falsification_error: null,
+        error: null,
+    };
+    const initial = { has_data: false, falsification: null, estimation: null, error: null };
+    mountDataPanel(host, request, {
+        value: JSON.stringify(initial),
+        on(fn) { publish = payload => fn(JSON.stringify({ ...basePayload, ...payload })); },
+    });
+
+    const estBox = () => host.querySelectorAll(".cw-diag")[1];
+    const baseEstimation = {
+        status: "estimated",
+        estimator: "iv_2sls",
+        strategy: "instrumental_variable",
+        missing_nodes: [],
+        adjustment_cols: [],
+        shift_delta: null,
+        estimate: null,
+        se: null,
+        ci_low: null,
+        ci_high: null,
+        wald_status: "unavailable",
+        inference_status: "available",
+        confidence_set_method: "anderson_rubin_hc1",
+        confidence_level: 0.95,
+        confidence_set_reason: null,
+        relative_ess: null,
+        positivity_warning: false,
+        reason: "No unique 2SLS estimate. Use the Anderson–Rubin confidence set. The Wald interval is withheld.",
+        code: "result = run_iv_estimator(df, :Y, :A, :Z)",
+    };
+
+    // 1. Disjoint tails ending at 0.00001 and starting at 0.00002 preserve the excluded gap
+    publish({
+        estimation: {
+            ...baseEstimation,
+            confidence_set: [[null, 0.00001], [0.00002, null]],
+        },
+    });
+    const disjointText = estBox().textContent;
+    assert(disjointText.includes("95% Anderson–Rubin set (−∞, 0.00001] ∪ [0.00002, +∞)"),
+        "Keep disjoint tail endpoints 0.00001 and 0.00002 visibly distinct: " + disjointText);
+    assert(!disjointText.includes("0.0000]") && !disjointText.includes("[0.0000,"),
+        "Do not collapse disjoint tail endpoints to four decimals: " + disjointText);
+
+    // 2. Disjoint tails near 1.0 and narrow Wald CI remain distinct while ordinary numbers stay readable
+    publish({
+        estimation: {
+            ...baseEstimation,
+            estimate: 1.000015,
+            se: 0.00001,
+            ci_low: 1.00001,
+            ci_high: 1.00002,
+            wald_status: "available",
+            confidence_set: [[null, 1.00001], [1.00002, null]],
+        },
+    });
+    const narrowText = estBox().textContent;
+    assert(narrowText.includes("95% CI [1.00001, 1.00002]"),
+        "Keep narrow Wald CI endpoints distinct: " + narrowText);
+    assert(narrowText.includes("(−∞, 1.00001] ∪ [1.00002, +∞)"),
+        "Keep disjoint tails near 1.0 distinct: " + narrowText);
+
+    publish({
+        estimation: {
+            ...baseEstimation,
+            estimate: 1.25,
+            se: 0.25,
+            ci_low: 0.5,
+            ci_high: 1.5,
+            wald_status: "available",
+            confidence_set: [[0.5, 1.5]],
+        },
+    });
+    const ordinaryText = estBox().textContent;
+    assert(ordinaryText.includes("Estimate = 1.2500 (SE = 0.2500, 95% CI [0.5000, 1.5000])"),
+        "Keep ordinary estimates and CIs readable: " + ordinaryText);
+    assert(ordinaryText.includes("95% Anderson–Rubin set [0.5000, 1.5000]"),
+        "Keep ordinary confidence-set bounds readable: " + ordinaryText);
+
+    // 3. Empty confidence set
+    publish({
+        estimation: {
+            ...baseEstimation,
+            confidence_set: [],
+        },
+    });
+    assert(estBox().textContent.includes("95% Anderson–Rubin set ∅ (all candidates rejected)"),
+        "Display empty Anderson–Rubin set");
+
+    // 4. Unbounded / all-real confidence set
+    publish({
+        estimation: {
+            ...baseEstimation,
+            confidence_set: [[null, null]],
+        },
+    });
+    assert(estBox().textContent.includes("95% Anderson–Rubin set (−∞, +∞)"),
+        "Display unbounded all-real Anderson–Rubin set");
+
+    // 5. Unavailable confidence set with explicit reason
+    publish({
+        estimation: {
+            ...baseEstimation,
+            wald_status: "available",
+            estimate: 2.0,
+            se: 0.1,
+            ci_low: 1.8,
+            ci_high: 2.2,
+            inference_status: "available",
+            confidence_set: null,
+            confidence_set_method: null,
+            confidence_level: null,
+            confidence_set_reason: "Update CausalTargeted for Anderson–Rubin inference.",
+            reason: "Estimated via 2SLS under the instrumental-variable certificate. Anderson–Rubin confidence set unavailable: Update CausalTargeted for Anderson–Rubin inference.",
+        },
+    });
+    const unavailableBox = estBox();
+    assert(unavailableBox.className.includes("cw-diag-warn"),
+        "Warn when an IV Anderson–Rubin confidence set is unavailable");
+    assert(unavailableBox.textContent.includes("Anderson–Rubin set unavailable: Update CausalTargeted for Anderson–Rubin inference."),
+        "Display reason for unavailable confidence set: " + unavailableBox.textContent);
+
+    // 6. Non-IV estimator with confidence_set: null does not display an unavailable AR message
+    publish({
+        estimation: {
+            ...baseEstimation,
+            estimator: "lmtp_grid",
+            strategy: "backdoor",
+            shift_delta: 0.5,
+            estimate: 0.75,
+            se: 0.1,
+            ci_low: 0.55,
+            ci_high: 0.95,
+            wald_status: null,
+            confidence_set: null,
+            confidence_set_method: null,
+            confidence_level: null,
+            confidence_set_reason: null,
+            reason: "Estimated under validated backdoor certificate.",
+        },
+    });
+    assert(!estBox().textContent.includes("Anderson–Rubin"),
+        "Do not display Anderson–Rubin set status for non-IV estimators");
+}
+const report = document.getElementById("checks");
+testDataPanel().then(() => {
+    report.textContent = "PASS";
+    report.dataset.result = "pass";
+}).catch(error => {
+    report.textContent = error.stack;
+    report.dataset.result = "fail";
+});
+</script>
+</html>

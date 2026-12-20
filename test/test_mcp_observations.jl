@@ -78,89 +78,87 @@ import CausalTargeted
     @test sup_rec["mask_summary"]["subjects"] == n
     @test sup_rec["mask_summary"]["recorded"] == [n, count(r1), count(r2)]
 
-    if isdefined(CausalTargeted, :LongitudinalPPISpec)
-        spec = CausalTargeted.LongitudinalPPISpec(;
-            outcomes,
-            predictions,
-            times,
-            structurally_observed,
-            observation = CausalTargeted.KnownObservation([:p0, :p1, :p2]),
-            target = CausalTargeted.VisitMeanChange(1, 3),
-            provenance = :synthetic,
-        )
-        bound = bind_observations(df, spec; id = :animal, node_map)
-        session = WorkbenchAgentSession(DAGState(; graph_kind = :digraph); data = df, observation_binding = bound)
+    spec = CausalTargeted.LongitudinalPPISpec(;
+        outcomes,
+        predictions,
+        times,
+        structurally_observed,
+        observation = CausalTargeted.KnownObservation([:p0, :p1, :p2]),
+        target = CausalTargeted.VisitMeanChange(1, 3),
+        provenance = :synthetic,
+    )
+    bound = bind_observations(df, spec; id = :animal, node_map)
+    session = WorkbenchAgentSession(DAGState(; graph_kind = :digraph); data = df, observation_binding = bound)
 
-        # tools/list includes both observation tools
-        list_resp = Bonito.JSON.parse(handle_jsonrpc(
-            session,
-            Bonito.JSON.json((; jsonrpc = "2.0", id = 10, method = "tools/list", params = Dict())),
-        ))
-        listed_names = Set(t["name"] for t in list_resp["result"]["tools"])
-        @test "observation_support" in listed_names
-        @test "observation_estimate" in listed_names
+    # tools/list includes both observation tools
+    list_resp = Bonito.JSON.parse(handle_jsonrpc(
+        session,
+        Bonito.JSON.json((; jsonrpc = "2.0", id = 10, method = "tools/list", params = Dict())),
+    ))
+    listed_names = Set(t["name"] for t in list_resp["result"]["tools"])
+    @test "observation_support" in listed_names
+    @test "observation_estimate" in listed_names
 
-        # observation_support
-        sup_raw = handle_jsonrpc(session, Bonito.JSON.json((;
-            jsonrpc = "2.0", id = 11, method = "tools/call",
-            params = Dict("name" => "observation_support", "arguments" => Dict()),
-        )))
-        for s in (sentinel_id, "PRIVATE_ANIMAL_", sentinel_path)
-            @test !occursin(s, sup_raw)
-        end
-        sup_resp = Bonito.JSON.parse(sup_raw)
-        @test !haskey(sup_resp, "error")
-        sup = sup_resp["result"]["structuredContent"]
-        @test sup["estimation_available"] == true
-        @test sup["times"] == times
-        @test sup["mask_summary"]["subjects"] == n
-        @test sup["mask_summary"]["recorded"] == [n, count(r1), count(r2)]
-        @test !haskey(sup["probabilities"], "values")
-        @test sup["probabilities"]["source"] == "known"
-        @test length(sup["probabilities"]["ranges"]) == 3
-        @test sup["eligibility"]["subjects"] == n
-        @test sup["eligibility"]["observed_counts"] == [n, count(r1), count(r2)]
-        @test !haskey(sup, "ids")
-        @test !haskey(sup, "data")
-
-        # observation_estimate parity + privacy
-        est_raw = handle_jsonrpc(session, Bonito.JSON.json((;
-            jsonrpc = "2.0", id = 12, method = "tools/call",
-            params = Dict(
-                "name" => "observation_estimate",
-                "arguments" => Dict("method" => "va_ppi_f", "level" => 0.90, "correction" => "df"),
-            ),
-        )))
-        for s in (sentinel_id, "PRIVATE_ANIMAL_", sentinel_path)
-            @test !occursin(s, est_raw)
-        end
-        est_resp = Bonito.JSON.parse(est_raw)
-        @test !haskey(est_resp, "error")
-        est = est_resp["result"]["structuredContent"]
-        live = observation_payload(bound; method = :va_ppi_f, level = 0.90, correction = :df)
-
-        @test est["method"] == "va_ppi_f"
-        @test est["level"] ≈ 0.90
-        @test est["correction"] == "df"
-        @test est["result"]["estimate"] ≈ live.result.estimate
-        @test est["result"]["se"] ≈ live.result.se
-        @test est["result"]["ci_lower"] ≈ live.result.ci_lower
-        @test est["result"]["ci_upper"] ≈ live.result.ci_upper
-        @test !haskey(est["result"], "ic")
-        @test !haskey(est["result"], "influence")
-        @test !haskey(est["comparisons"]["wov"]["result"], "ic")
-        @test !haskey(est["comparisons"]["va_ppi_f"]["result"], "ic")
-        @test !haskey(est["comparisons"]["va_ppi_m"]["result"], "ic")
-        @test !haskey(est["probabilities"], "values")
-        @test est["eligibility"]["subjects"] == n
-        @test est["diagnostics"]["checks"]["subjects"] == n
-
-        # Invalid arguments return JSON-RPC -32602
-        bad_resp = Bonito.JSON.parse(handle_jsonrpc(session, Bonito.JSON.json((;
-            jsonrpc = "2.0", id = 13, method = "tools/call",
-            params = Dict("name" => "observation_estimate", "arguments" => Dict("method" => "invalid_method")),
-        ))))
-        @test haskey(bad_resp, "error")
-        @test bad_resp["error"]["code"] == -32602
+    # observation_support
+    sup_raw = handle_jsonrpc(session, Bonito.JSON.json((;
+        jsonrpc = "2.0", id = 11, method = "tools/call",
+        params = Dict("name" => "observation_support", "arguments" => Dict()),
+    )))
+    for s in (sentinel_id, "PRIVATE_ANIMAL_", sentinel_path)
+        @test !occursin(s, sup_raw)
     end
+    sup_resp = Bonito.JSON.parse(sup_raw)
+    @test !haskey(sup_resp, "error")
+    sup = sup_resp["result"]["structuredContent"]
+    @test sup["estimation_available"] == true
+    @test sup["times"] == times
+    @test sup["mask_summary"]["subjects"] == n
+    @test sup["mask_summary"]["recorded"] == [n, count(r1), count(r2)]
+    @test !haskey(sup["probabilities"], "values")
+    @test sup["probabilities"]["source"] == "known"
+    @test length(sup["probabilities"]["ranges"]) == 3
+    @test sup["eligibility"]["subjects"] == n
+    @test sup["eligibility"]["observed_counts"] == [n, count(r1), count(r2)]
+    @test !haskey(sup, "ids")
+    @test !haskey(sup, "data")
+
+    # observation_estimate parity + privacy
+    est_raw = handle_jsonrpc(session, Bonito.JSON.json((;
+        jsonrpc = "2.0", id = 12, method = "tools/call",
+        params = Dict(
+            "name" => "observation_estimate",
+            "arguments" => Dict("method" => "va_ppi_f", "level" => 0.90, "correction" => "df"),
+        ),
+    )))
+    for s in (sentinel_id, "PRIVATE_ANIMAL_", sentinel_path)
+        @test !occursin(s, est_raw)
+    end
+    est_resp = Bonito.JSON.parse(est_raw)
+    @test !haskey(est_resp, "error")
+    est = est_resp["result"]["structuredContent"]
+    live = observation_payload(bound; method = :va_ppi_f, level = 0.90, correction = :df)
+
+    @test est["method"] == "va_ppi_f"
+    @test est["level"] ≈ 0.90
+    @test est["correction"] == "df"
+    @test est["result"]["estimate"] ≈ live.result.estimate
+    @test est["result"]["se"] ≈ live.result.se
+    @test est["result"]["ci_lower"] ≈ live.result.ci_lower
+    @test est["result"]["ci_upper"] ≈ live.result.ci_upper
+    @test !haskey(est["result"], "ic")
+    @test !haskey(est["result"], "influence")
+    @test !haskey(est["comparisons"]["wov"]["result"], "ic")
+    @test !haskey(est["comparisons"]["va_ppi_f"]["result"], "ic")
+    @test !haskey(est["comparisons"]["va_ppi_m"]["result"], "ic")
+    @test !haskey(est["probabilities"], "values")
+    @test est["eligibility"]["subjects"] == n
+    @test est["diagnostics"]["checks"]["subjects"] == n
+
+    # Invalid arguments return JSON-RPC -32602
+    bad_resp = Bonito.JSON.parse(handle_jsonrpc(session, Bonito.JSON.json((;
+        jsonrpc = "2.0", id = 13, method = "tools/call",
+        params = Dict("name" => "observation_estimate", "arguments" => Dict("method" => "invalid_method")),
+    ))))
+    @test haskey(bad_resp, "error")
+    @test bad_resp["error"]["code"] == -32602
 end

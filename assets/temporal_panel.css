@@ -174,8 +174,6 @@
     margin-top: .35rem;
 }
 .cw-sim-panel { margin-top: 1rem; }
-.cw-val-row { display: flex; align-items: center; gap: .5rem; }
-.cw-val-readout { min-width: 2.4rem; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 .cw-spark-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));

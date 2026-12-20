@@ -486,11 +486,16 @@ function _estimate_iv_workbench(
     # Older CausalTargeted releases can supply only the Wald result.
     wald = get(res, :wald_status, res.weak_instrument_warning ? :weak_instrument : :available)
     sets = get(res, :confidence_set, nothing)
+    cs_reason = get(res, :confidence_set_reason, nothing)
+    if isnothing(sets) && isnothing(cs_reason)
+        cs_reason = "Update CausalTargeted for Anderson–Rubin inference."
+    end
     reason = if wald === :available
-        "Estimated via 2SLS under the instrumental-variable certificate."
+        "Estimated via 2SLS under the instrumental-variable certificate." *
+        (isnothing(sets) ? " Anderson–Rubin confidence set unavailable: $(cs_reason)" : "")
     else
         warning = wald === :unavailable ? "No unique 2SLS estimate." : "Weak instrument (first-stage F = $(round(res.first_stage_f; digits = 2)))."
-        warning * (isnothing(sets) ? " Wald interval withheld. Update CausalTargeted for Anderson–Rubin inference." :
+        warning * (isnothing(sets) ? " Wald interval withheld. $(cs_reason)" :
             " Use the Anderson–Rubin confidence set. The Wald interval is withheld.")
     end
 
@@ -512,6 +517,7 @@ function _estimate_iv_workbench(
         confidence_set = sets,
         confidence_set_method = get(res, :confidence_set_method, nothing),
         confidence_level = get(res, :confidence_level, nothing),
+        confidence_set_reason = cs_reason,
         relative_ess = nothing,
         positivity_warning = false,
         code,
@@ -631,6 +637,7 @@ function _estimate_frontdoor_workbench(
         reason = available ? "Estimated via the frontdoor criterion." :
             status === :unstable_density_ratio ? "The fitted Gaussian derivative weight lacks a finite second moment. Ordinary interval withheld." :
             status === :modified_score ? "Numerical safeguards changed the frontdoor score. Check overlap. Ordinary interval withheld." :
+            status === :degenerate_score ? "The frontdoor influence score is degenerate (zero variance). Ordinary interval withheld." :
             "Score diagnostics unavailable. Update CausalTargeted for frontdoor inference.",
         strategy = cert.strategy,
         certificate = cert,
@@ -875,15 +882,35 @@ function to_estimation_julia_code(
 end
 
 
+function _workbench_confidence_pair(lo, hi)
+    function parse_end(x, is_lower::Bool)
+        x === nothing && return nothing
+        x isa Real && !(x isa Bool) || throw(ArgumentError("Confidence set bound must be real or nothing, got $(typeof(x))."))
+        xf = Float64(x)
+        isnan(xf) && throw(ArgumentError("Confidence set bound cannot be NaN."))
+        if isinf(xf)
+            (is_lower ? xf < 0 : xf > 0) || throw(ArgumentError("Invalid infinite confidence set bound $xf."))
+            return nothing
+        end
+        return xf
+    end
+    a = parse_end(lo, true)
+    b = parse_end(hi, false)
+    if a !== nothing && b !== nothing && a > b
+        throw(ArgumentError("Confidence set interval has lower bound $a > upper bound $b."))
+    end
+    return (a, b)
+end
+
 # JSON null denotes an open end in an interval pair. The outer null means
 # no set was computed, whereas [] means the test rejected every candidate.
 function _workbench_uncertainty(est)
     pieces = get(est, :confidence_set, nothing)
-    endpoint(x) = isfinite(x) ? x : nothing
     return (;
-        confidence_set = isnothing(pieces) ? nothing : [(endpoint(a), endpoint(b)) for (a, b) in pieces],
+        confidence_set = isnothing(pieces) ? nothing : [_workbench_confidence_pair(a, b) for (a, b) in pieces],
         confidence_set_method = get(est, :confidence_set_method, nothing),
         confidence_level = get(est, :confidence_level, nothing),
+        confidence_set_reason = get(est, :confidence_set_reason, nothing),
         wald_status = get(est, :wald_status, nothing),
         score_diagnostics = get(est, :score_diagnostics, nothing),
         gaussian_ratio_index = get(est, :gaussian_ratio_index, nothing),

@@ -115,6 +115,55 @@ function mountDataPanel(host, reqObs, payloadObs) {
     codeArea.setAttribute("aria-label","Julia estimation code");
     host.append(header, form, assumptions, runBtn, falsBox, estBox, codeDrawer);
 
+    const formatFixed = (value, digits = 4) => {
+        if (!Number.isFinite(value)) return "n/a";
+        const clean = value === 0 ? 0 : value;
+        if (clean !== 0 && (Math.abs(clean) >= 1e12 || Math.abs(clean) < 1e-10)) {
+            return clean.toExponential(Math.max(1, digits - 1));
+        }
+        let d = digits;
+        if (clean !== 0) {
+            while (d < 15 && Number(clean.toFixed(d)) === 0) d += 1;
+            if (d >= 15 && Number(clean.toFixed(d)) === 0) {
+                return clean.toExponential(Math.max(1, digits - 1));
+            }
+        }
+        return clean.toFixed(d);
+    };
+    const formatDistinct = (values, baseDigits = 4) => {
+        const unique = [...new Set(values.filter(Number.isFinite).map(v => (v === 0 ? 0 : v)))].sort((a, b) => a - b);
+        const digitsByVal = new Map(unique.map(v => [v, baseDigits]));
+        const precByVal = new Map();
+        for (const v of unique) {
+            if (v !== 0 && Math.abs(v) < 1e12 && Math.abs(v) >= 1e-10) {
+                let d = baseDigits;
+                while (d < 15 && Number(v.toFixed(d)) === 0) d += 1;
+                digitsByVal.set(v, d);
+            }
+        }
+        for (let i = 0; i + 1 < unique.length; i++) {
+            const a = unique[i];
+            const b = unique[i + 1];
+            let d = Math.max(digitsByVal.get(a), digitsByVal.get(b));
+            while (d < 15 && formatFixed(a, d) === formatFixed(b, d)) d += 1;
+            if (formatFixed(a, d) === formatFixed(b, d)) {
+                let p = 15;
+                while (p <= 17 && a.toPrecision(p) === b.toPrecision(p)) p += 1;
+                precByVal.set(a, Math.max(precByVal.get(a) || 0, p));
+                precByVal.set(b, Math.max(precByVal.get(b) || 0, p));
+            } else {
+                digitsByVal.set(a, Math.max(digitsByVal.get(a), d));
+                digitsByVal.set(b, Math.max(digitsByVal.get(b), d));
+            }
+        }
+        const formatted = new Map();
+        for (const v of unique) {
+            formatted.set(v, precByVal.has(v) ? v.toPrecision(precByVal.get(v)) : formatFixed(v, digitsByVal.get(v)));
+        }
+        return v => Number.isFinite(v) ? formatted.get(v === 0 ? 0 : v) : "n/a";
+    };
+    const format = (value, digits = 4) => formatFixed(value, digits);
+
     function render(raw) {
         if (!raw) return;
         const p = JSON.parse(raw);
@@ -137,8 +186,6 @@ function mountDataPanel(host, reqObs, payloadObs) {
             return;
         }
         estBox.hidden = false;
-
-        const format = (value, digits = 4) => Number.isFinite(value) ? value.toFixed(digits) : "n/a";
         if (p.falsification_error) {
             falsBox.className = "cw-diag cw-diag-warn";
             falsBox.append(html("div", "Graph check unavailable", "cw-diag-badge"), html("div", p.falsification_error));
@@ -169,7 +216,10 @@ function mountDataPanel(host, reqObs, payloadObs) {
                 estBox.className = "cw-diag cw-diag-warn";
                 estBox.append(html("div", "Estimation blocked by certificate gate", "cw-diag-badge"), html("div", e.reason));
             } else {
-                estBox.className = e.positivity_warning || (e.wald_status && e.wald_status !== "available") ? "cw-diag cw-diag-warn" : "cw-diag";
+                const setUnavailable = (e.confidence_set === null || e.confidence_set === undefined) &&
+                    Boolean(e.confidence_set_reason || e.estimator === "iv_2sls");
+                estBox.className = e.positivity_warning || (e.wald_status && e.wald_status !== "available") || setUnavailable
+                    ? "cw-diag cw-diag-warn" : "cw-diag";
                 const shift = e.shift_delta === null ? "" : ` (δ = ${e.shift_delta})`;
                 estBox.append(html("div", `${methods[e.estimator]}${shift}`, "cw-diag-badge"));
                 if (e.estimator === "mediation") {
@@ -178,21 +228,38 @@ function mountDataPanel(host, reqObs, payloadObs) {
                         html("div", "Plug-in point estimates"),
                     );
                 } else {
-                    const uncertainty = Number.isFinite(e.se) && Number.isFinite(e.ci_low) && Number.isFinite(e.ci_high)
-                        ? ` (SE = ${format(e.se)}, 95% CI [${format(e.ci_low)}, ${format(e.ci_high)}])` : "";
+                    let uncertainty = "";
+                    if (Number.isFinite(e.se) && Number.isFinite(e.ci_low) && Number.isFinite(e.ci_high)) {
+                        const fmtCi = formatDistinct([e.ci_low, e.ci_high]);
+                        uncertainty = ` (SE = ${format(e.se)}, 95% CI [${fmtCi(e.ci_low)}, ${fmtCi(e.ci_high)}])`;
+                    }
                     estBox.append(html("div", `Estimate = ${format(e.estimate)}${uncertainty}`));
                 }
+                const levelPrefix = Number.isFinite(e.confidence_level) ? `${Math.round(100 * e.confidence_level)}% ` : "";
                 if (Array.isArray(e.confidence_set)) {
+                    const fmtSet = formatDistinct(e.confidence_set.flat());
                     const pieces = e.confidence_set.map(([lo, hi]) =>
-                        (lo === null ? "(−∞" : "[" + format(lo)) + ", " +
-                        (hi === null ? "+∞)" : format(hi) + "]"));
-                    const level = Math.round(100 * e.confidence_level);
-                    estBox.append(html("div", level + "% Anderson–Rubin set " +
+                        (lo === null || lo === -Infinity ? "(−∞" : "[" + fmtSet(lo)) + ", " +
+                        (hi === null || hi === Infinity ? "+∞)" : fmtSet(hi) + "]"));
+                    estBox.append(html("div", `${levelPrefix}Anderson–Rubin set ` +
                         (pieces.join(" ∪ ") || "∅ (all candidates rejected)")));
+                } else if (setUnavailable) {
+                    const why = e.confidence_set_reason || e.reason || "No confidence set was computed.";
+                    estBox.append(html("div", `${levelPrefix}Anderson–Rubin set unavailable: ${why}`));
                 }
                 const adjustment = `Adjustment {${(e.adjustment_cols || []).join(", ")}}`;
                 const ess = Number.isFinite(e.relative_ess) ? ` · Relative ESS = ${format(e.relative_ess, 3)}` : "";
-                estBox.append(html("div", adjustment + ess), html("div", e.reason));
+                estBox.append(html("div", adjustment + ess));
+                let reasonText = e.reason || "";
+                if (setUnavailable) {
+                    if (e.confidence_set_reason && reasonText.includes(e.confidence_set_reason)) {
+                        const prefixed = `Anderson–Rubin confidence set unavailable: ${e.confidence_set_reason}`;
+                        reasonText = reasonText.replace(prefixed, "").replace(e.confidence_set_reason, "").trim();
+                    } else if (!e.confidence_set_reason) {
+                        reasonText = "";
+                    }
+                }
+                if (reasonText) estBox.append(html("div", reasonText));
                 codeArea.value = e.code || "";
                 codeDrawer.hidden = !codeArea.value;
             }

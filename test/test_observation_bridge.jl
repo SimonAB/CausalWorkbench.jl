@@ -88,49 +88,47 @@ import CausalTargeted
     @test_throws ArgumentError bind_data_columns(graph, data;
         column_map = Dict(NodeID("outcome") => :y1))
 
-    if isdefined(CausalTargeted, :LongitudinalPPISpec)
-        spec_metadata = (; times, outcomes, predictions, structurally_observed, provenance = :synthetic)
-        known = CausalTargeted.KnownObservation([:p0, :p1, :p2])
-        spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata...,
-            observation = known, target = CausalTargeted.VisitMeanChange(1, 3))
-        bound = bind_observations(data, spec; id, node_map, indicators)
-        @test bound.estimation_available
-        @test bound.estimation_message === nothing
-        @test bound.visit_sets == [[1], [2], [3]]
-        @test bound.spec.provenance === :synthetic
-        @test bound.spec.target.to == 3
-        @test bound.spec.observation.probabilities == [:p0, :p1, :p2]
-        @test bound.spec.times !== spec.times
-        @test isequal(bound.data, initial)
+    spec_metadata = (; times, outcomes, predictions, structurally_observed, provenance = :synthetic)
+    known = CausalTargeted.KnownObservation([:p0, :p1, :p2])
+    spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata...,
+        observation = known, target = CausalTargeted.VisitMeanChange(1, 3))
+    bound = bind_observations(data, spec; id, node_map, indicators)
+    @test bound.estimation_available
+    @test bound.estimation_message === nothing
+    @test bound.visit_sets == [[1], [2], [3]]
+    @test bound.spec.provenance === :synthetic
+    @test bound.spec.target.to == 3
+    @test bound.spec.observation.probabilities == [:p0, :p1, :p2]
+    @test bound.spec.times !== spec.times
+    @test isequal(bound.data, initial)
 
-        bad_probability = copy(data)
-        bad_probability.p0[1] = 0.8
-        @test_throws ArgumentError bind_observations(bad_probability, spec; id, node_map, indicators)
-        bad_probability.p0[1] = 1
-        bad_probability.p1[1] = 0
-        @test_throws ArgumentError bind_observations(bad_probability, spec; id, node_map, indicators)
-        @test_throws ArgumentError bind_observations(select(data, Not(:p1)), spec; id, node_map, indicators)
-        matrix_spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata...,
-            observation = CausalTargeted.KnownObservation(Matrix(data[:, [:p0, :p1, :p2]])))
-        @test bind_observations(data, matrix_spec; id, node_map, indicators).estimation_available
-        @test_throws ArgumentError bind_observations(data[1:2, :], matrix_spec; id, node_map, indicators)
+    bad_probability = copy(data)
+    bad_probability.p0[1] = 0.8
+    @test_throws ArgumentError bind_observations(bad_probability, spec; id, node_map, indicators)
+    bad_probability.p0[1] = 1
+    bad_probability.p1[1] = 0
+    @test_throws ArgumentError bind_observations(bad_probability, spec; id, node_map, indicators)
+    @test_throws ArgumentError bind_observations(select(data, Not(:p1)), spec; id, node_map, indicators)
+    matrix_spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata...,
+        observation = CausalTargeted.KnownObservation(Matrix(data[:, [:p0, :p1, :p2]])))
+    @test bind_observations(data, matrix_spec; id, node_map, indicators).estimation_available
+    @test_throws ArgumentError bind_observations(data[1:2, :], matrix_spec; id, node_map, indicators)
 
-        history = CausalTargeted.LogisticObservation([[:ignored_at_baseline], [:x0], [:r1, :x1]])
-        spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata..., observation = history)
-        @test bind_observations(data, spec; id, node_map, indicators).spec.observation.histories ==
-            history.histories
-        unavailable = copy(data)
-        unavailable.x1 = [missing, 0.8, 0.3, 0.2]
-        @test_throws ArgumentError bind_observations(unavailable, spec; id, node_map, indicators)
-        future = CausalTargeted.LogisticObservation([Symbol[], [:y2], Symbol[]])
-        spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata..., observation = future)
-        @test_throws ArgumentError bind_observations(data, spec; id, node_map, indicators)
-        pop!(spec.observation.histories)
-        @test_throws ArgumentError bind_observations(data, spec; id, node_map, indicators)
-        design = CausalTargeted.LongitudinalLinearModel([[:x0], [:x1], [:x2]])
-        spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata..., observation = known, target = design)
-        @test_throws ArgumentError bind_observations(unavailable, spec; id, node_map, indicators)
-        pop!(spec.target.designs)
-        @test_throws ArgumentError bind_observations(data, spec; id, node_map, indicators)
-    end
+    history = CausalTargeted.LogisticObservation([[:ignored_at_baseline], [:x0], [:r1, :x1]])
+    spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata..., observation = history)
+    @test bind_observations(data, spec; id, node_map, indicators).spec.observation.histories ==
+        history.histories
+    unavailable = copy(data)
+    unavailable.x1 = [missing, 0.8, 0.3, 0.2]
+    @test_throws ArgumentError bind_observations(unavailable, spec; id, node_map, indicators)
+    future = CausalTargeted.LogisticObservation([Symbol[], [:y2], Symbol[]])
+    spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata..., observation = future)
+    @test_throws ArgumentError bind_observations(data, spec; id, node_map, indicators)
+    pop!(spec.observation.histories)
+    @test_throws ArgumentError bind_observations(data, spec; id, node_map, indicators)
+    design = CausalTargeted.LongitudinalLinearModel([[:x0], [:x1], [:x2]])
+    spec = CausalTargeted.LongitudinalPPISpec(; spec_metadata..., observation = known, target = design)
+    @test_throws ArgumentError bind_observations(unavailable, spec; id, node_map, indicators)
+    pop!(spec.target.designs)
+    @test_throws ArgumentError bind_observations(data, spec; id, node_map, indicators)
 end

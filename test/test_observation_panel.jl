@@ -15,7 +15,7 @@
         auxiliary_node = "X", prediction = "s$t") for t in 0:2]
     response = request("bind"; id = "id", mappings)
     @test isnothing(response.error)
-    @test isnothing(response.notice) == isdefined(CausalWorkbench.CausalTargeted, :run_longitudinal_ppi)
+    @test isnothing(response.notice)
     @test response.result.times == [0, 1, 2]
     @test getproperty.(response.result.subjects, :id) == ["001", "1"]
     visits = first(response.result.subjects).visits

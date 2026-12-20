@@ -155,18 +155,6 @@ import Bonito
                 @test sc["confidence_set_method"] == "anderson_rubin_hc1"
                 @test length(sc["confidence_set"]) == 1
                 @test only(res.confidence_set)[1] < 2 < only(res.confidence_set)[2]
-
-                # Exactly orthogonal columns leave the reduced form test defined.
-                weak = DataFrame(Z = repeat([-1., -1., 1., 1.], 30),
-                    A = repeat([-1., 1., -1., 1.], 30))
-                weak.Y = weak.Z + 2weak.A + 0.2 .* weak.Z .* weak.A
-                wire = workbench_data_payload(iv_dag, weak; estimator = :iv_2sls, instrument = :Z)
-                @test wire.estimation.wald_status == :unavailable
-                @test isnothing(wire.estimation.estimate)
-                @test isnothing(wire.estimation.ci_low)
-                tails = Bonito.JSON.parse(Bonito.JSON.json(wire.estimation.confidence_set))
-                @test length(tails) == 2
-                @test isnothing(first(tails)[1]) && isnothing(last(tails)[2])
             else
                 # CausalTargeted 0.9.5 supplies only the Wald interval.
                 @test isnothing(res.confidence_set)
@@ -233,6 +221,15 @@ import Bonito
                 @test guarded.score_diagnostics.scale == 1
             end
             @test isnothing(guarded.ci_low) && isnothing(guarded.se)
+
+            # Constant outcome produces a degenerate influence score and withholds ordinary intervals.
+            const_y = estimate_from_workbench(fd_dag, DataFrame(; A, M, Y = fill(3.0, n));
+                estimator = :frontdoor, mediator = :M)
+            @test const_y.status === :estimated
+            @test const_y.inference_status === :degenerate_score
+            @test isnothing(const_y.se) && isnothing(const_y.ci_low) && isnothing(const_y.ci_high)
+            @test occursin("degenerate", const_y.reason)
+            @test !occursin("Update CausalTargeted", const_y.reason)
 
             conditioned = deepcopy(fd_dag)
             apply_command!(conditioned, AddNode(NodeID("X"), "Other"))

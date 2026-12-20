@@ -281,6 +281,10 @@ and cohort score means differ. The Student t reference has `m - 2` residual
 degrees of freedom. It follows from a model with a linear conditional mean
 and independent, homoskedastic Gaussian outcome errors given the cohort scores
 and sampled set. For binary outcomes the interval is a working approximation.
+Under asymmetric heteroskedasticity or quadratic nonlinearity in the prediction
+relationship, unweighted pooled residual sums of squares understate
+leverage-coupled residual dispersion, causing the Student interval to
+undercover, especially at small panel sizes (``m = 5\text{–}10``).
 See [Royall and Cumberland (1981), *JASA* 76, 924–930](https://doi.org/10.1080/01621459.1981.10477742)
 and [the derivation in their proceedings paper, §2.1, Eq. (2.2)](https://www.asasrms.org/Proceedings/papers/1979_030.pdf).
 

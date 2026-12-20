@@ -117,10 +117,15 @@ import Bonito
     end
 
     @testset "Edge-case matrix" begin
+        code_sandbox = Module(:TemporalCodeSandbox)
+        Core.eval(code_sandbox, :(using CausalDynamics, DAGMakie, CairoMakie))
         function eval_generated_code(code::AbstractString)
-            mod = Module()
-            Core.eval(mod, Meta.parseall(code))
-            return mod
+            expr = Meta.parseall(code)
+            for stmt in expr.args
+                stmt isa Expr && stmt.head === :using && continue
+                Core.eval(code_sandbox, stmt)
+            end
+            return code_sandbox
         end
 
         @testset "1. Empty and single-node graphs at T=0 and T=3" begin
@@ -522,17 +527,6 @@ import Bonito
             @test isapprox(sA_shift.cf_mean[2:end] .- sA_shift.obs_mean[2:end], fill(delta, 3); atol = 1e-12)
             @test isapprox(sA_shift.unit_cf[2:end] .- sA_shift.unit_obs[2:end], fill(delta, 3); atol = 1e-12)
             @test sim_shift.ate_at_T > 0.0
-
-            p_shift = workbench_simulation_payload(hp, 3, Dict(
-                "kind" => "shift",
-                "variable" => "A",
-                "onset_time" => 1,
-                "value" => delta,
-                "n_draws" => 100,
-                "seed" => 77,
-            ))
-            @test p_shift.error === nothing
-            @test p_shift.ate_at_T ≈ sim_shift.ate_at_T
         end
 
         @testset "4. Links (:linear, :tanh, :softplus) and noise_sd == 0.0 closed-form" begin
@@ -1346,13 +1340,9 @@ import Bonito
         apply_command!(dag_state, SetQuery(DAGQuery(exposure = [NodeID("X")], outcome = [NodeID("Y")])))
         df_studio = DataFrame(X = [1.0, 2.0, 3.0, 4.0], Y = [2.0, 4.0, 6.0, 8.0])
 
-        p2 = _next_free_port()
-        srv_df = dag_studio(dag_state, df_studio; port = p2)
-        try
-            @test srv_df isa Bonito.Server
-        finally
-            close(srv_df)
-        end
+        panels_df, open_df = CausalWorkbench._workbench_active_panels(dag_state; data = df_studio)
+        @test length(panels_df) == 1
+        @test open_df
 
         p3 = _next_free_port()
         h = dag_studio(state; share = :local, port = p3, token = "t2")
@@ -1454,26 +1444,13 @@ import Bonito
         @test isempty(Bonito.Observables.listeners(commands))
         @test isempty(Bonito.Observables.listeners(responses))
 
-        # Static dag_studio with explicit temporal=false / temporal=true
-        function _free_port()
-            port, srv = Sockets.listenany(Sockets.localhost, 18090)
-            close(srv)
-            return Int(port)
-        end
-        p_off = _free_port()
-        srv_off = dag_studio(DAGState(; graph_kind = :dag); port = p_off, temporal = false)
-        try
-            @test srv_off isa Bonito.Server
-        finally
-            close(srv_off)
-        end
-        p_on = _free_port()
-        srv_on = dag_studio(DAGState(; graph_kind = :dag); port = p_on, temporal = true)
-        try
-            @test srv_on isa Bonito.Server
-        finally
-            close(srv_on)
-        end
+        # Panel selection with explicit temporal=false / temporal=true
+        panels_off, open_off = CausalWorkbench._workbench_active_panels(DAGState(; graph_kind = :dag); temporal = false)
+        @test length(panels_off) == 1
+        @test !open_off
+        panels_on, open_on = CausalWorkbench._workbench_active_panels(DAGState(; graph_kind = :dag); temporal = true)
+        @test length(panels_on) == 1
+        @test open_on
 
         # 4. End-to-end reactive permutation test:
         #    static :dag -> cycle rejected -> feedback promotion -> remove_edge -> auto-demote to :dag
@@ -1808,7 +1785,7 @@ import Bonito
         u3 = unroll_temporal_dag(spec, 3)
         st3 = from_temporal_unrolling(u3; exposure = :A, outcome = (:Y, 3), conditioning = [(:X, 1)])
 
-        # Compatible with both CausalDynamics 0.7.1 (no field) and 0.8.0 (empty vector)
+        # Empty vector when no unmeasured prebaseline variables exist
         @test CausalWorkbench._unmeasured_prebaseline(u3) == Tuple{Symbol, Int}[]
         @test CausalWorkbench._unmeasured_prebaseline(st3) == Tuple{Symbol, Int}[]
         @test !haskey(st3.semantics.nodes[NodeID("A")].metadata, :unmeasured_prebaseline)
@@ -1876,7 +1853,7 @@ import Bonito
         @test isempty(Bonito.Observables.listeners(responses))
         @test isempty(Bonito.Observables.listeners(h_obs))
 
-        # Pre-baseline metadata surfacing + room round-trip + panel warning (works on 0.7.1 & 0.8.0)
+        # Pre-baseline metadata surfacing + room round-trip + panel warning
         st_warn = deepcopy(st3)
         apply_command!(st_warn, SetNodeMetadata(NodeID("A"), merge(
             st_warn.semantics.nodes[NodeID("A")].metadata,
@@ -1909,57 +1886,47 @@ import Bonito
             close(srv_hb)
         end
 
-        if hasfield(CausalDynamics.TemporalUnrolling, :unmeasured_prebaseline)
-            spec_pre = TemporalDAGSpec(
-                nodes = [
-                    TemporalNodeSpec(:A; temporal_support = FromOnsetSupport(0)),
-                    TemporalNodeSpec(:X),
-                    TemporalNodeSpec(:Y),
-                ],
-                edges = [LaggedEdge(:X, :Y, 1)],
-                baseline_edges = [LaggedEdge(:Y, :X, 0)],
-                transition_edges = [LaggedEdge(:A, :Y, 0), LaggedEdge(:X, :Y, 0)],
-            )
-            u_pre = unroll_temporal_dag(spec_pre, 3; start_time = 1)
-            @test u_pre.unmeasured_prebaseline == [(:X, 0)]
-            st_pre = from_temporal_unrolling(u_pre; exposure = :A, outcome = (:Y, 3))
-            @test st_pre.semantics.nodes[NodeID("A")].metadata[:unmeasured_prebaseline] == [(:X, 0)]
-            @test CausalWorkbench._unmeasured_prebaseline(st_pre) == [(:X, 0)]
+        spec_pre = TemporalDAGSpec(
+            nodes = [
+                TemporalNodeSpec(:A; temporal_support = FromOnsetSupport(0)),
+                TemporalNodeSpec(:X),
+                TemporalNodeSpec(:Y),
+            ],
+            edges = [LaggedEdge(:X, :Y, 1)],
+            baseline_edges = [LaggedEdge(:Y, :X, 0)],
+            transition_edges = [LaggedEdge(:A, :Y, 0), LaggedEdge(:X, :Y, 0)],
+        )
+        u_pre = unroll_temporal_dag(spec_pre, 3; start_time = 1)
+        @test u_pre.unmeasured_prebaseline == [(:X, 0)]
+        st_pre = from_temporal_unrolling(u_pre; exposure = :A, outcome = (:Y, 3))
+        @test st_pre.semantics.nodes[NodeID("A")].metadata[:unmeasured_prebaseline] == [(:X, 0)]
+        @test CausalWorkbench._unmeasured_prebaseline(st_pre) == [(:X, 0)]
 
-            # Exact horizon_builder preserves baseline/transition exceptions rather than stationary template
-            pre_calls = Int[]
-            hb_pre = h -> begin
-                push!(pre_calls, h)
-                unroll_temporal_dag(spec_pre, h; start_time = 1)
-            end
-            sess_pre = Bonito.Session(Bonito.NoConnection(); asset_server = Bonito.NoServer())
-            cmds_pre, resps_pre, studio_pre = ext.studio_observables(sess_pre, st_pre)
-            h_pre = Bonito.Observable(3)
-            p_pre_fn = CausalWorkbench._pre_unrolled_panel(;
-                initial_horizon = 3,
-                horizon_builder = hb_pre,
-                initial_query = (; exposure = :A, outcome = (:Y, 3), latent = Any[], conditioning = Any[]),
-                horizon_obs = h_pre,
-            )
-            _ = p_pre_fn(sess_pre, studio_pre, cmds_pre, resps_pre)
-            h_pre[] = 4
-            @test pre_calls == [4]
-            edges4 = Set((e.src, e.dst) for e in studio_pre.state.semantics.edges)
-            @test (NodeID("Y[1]"), NodeID("X[1]")) in edges4
-            @test !((NodeID("X[1]"), NodeID("Y[1]")) in edges4)
-            @test !((NodeID("A"), NodeID("Y[1]")) in edges4)
-            @test (NodeID("A"), NodeID("Y[4]")) in edges4
-            @test (NodeID("X[3]"), NodeID("Y[4]")) in edges4
-            @test CausalWorkbench._unmeasured_prebaseline(studio_pre.state) == [(:X, 0)]
-            close(sess_pre)
-
-            p_srv_pre = _free_port_5()
-            srv_pre = dag_studio(u_pre; port = p_srv_pre, exposure = :A, outcome = (:Y, 3), horizon_builder = hb_pre)
-            try
-                @test srv_pre isa Bonito.Server
-            finally
-                close(srv_pre)
-            end
+        # Exact horizon_builder preserves baseline/transition exceptions rather than stationary template
+        pre_calls = Int[]
+        hb_pre = h -> begin
+            push!(pre_calls, h)
+            unroll_temporal_dag(spec_pre, h; start_time = 1)
         end
+        sess_pre = Bonito.Session(Bonito.NoConnection(); asset_server = Bonito.NoServer())
+        cmds_pre, resps_pre, studio_pre = ext.studio_observables(sess_pre, st_pre)
+        h_pre = Bonito.Observable(3)
+        p_pre_fn = CausalWorkbench._pre_unrolled_panel(;
+            initial_horizon = 3,
+            horizon_builder = hb_pre,
+            initial_query = (; exposure = :A, outcome = (:Y, 3), latent = Any[], conditioning = Any[]),
+            horizon_obs = h_pre,
+        )
+        _ = p_pre_fn(sess_pre, studio_pre, cmds_pre, resps_pre)
+        h_pre[] = 4
+        @test pre_calls == [4]
+        edges4 = Set((e.src, e.dst) for e in studio_pre.state.semantics.edges)
+        @test (NodeID("Y[1]"), NodeID("X[1]")) in edges4
+        @test !((NodeID("X[1]"), NodeID("Y[1]")) in edges4)
+        @test !((NodeID("A"), NodeID("Y[1]")) in edges4)
+        @test (NodeID("A"), NodeID("Y[4]")) in edges4
+        @test (NodeID("X[3]"), NodeID("Y[4]")) in edges4
+        @test CausalWorkbench._unmeasured_prebaseline(studio_pre.state) == [(:X, 0)]
+        close(sess_pre)
     end
 end

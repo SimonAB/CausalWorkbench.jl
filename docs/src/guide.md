@@ -54,8 +54,10 @@ fit = estimate_from_workbench(state, df; estimator = :iv_2sls, instrument = :Z)
 The [Anderson–Rubin test](https://doi.org/10.1111/ectj.12015) asks which
 effect sizes remain compatible with the instrument. A confidence set can
 contain two disjoint tails or extend without bound. The browser displays
-these regions separately. The JSON representation uses `null` for an infinite
-endpoint, `[]` for an empty set and a single `null` for an unavailable set.
+these regions separately, adapting decimal precision when endpoints would
+otherwise collapse, and displays `confidence_set_reason` when a set is
+unavailable. The JSON representation uses `null` for an infinite endpoint,
+`[]` for an empty set and a single `null` for an unavailable set.
 A near-zero first stage can leave the point estimate undefined.
 
 For frontdoor estimation, a numerical bound on a probability, scale or
@@ -63,8 +65,12 @@ density ratio can change the estimated score. When this happens the panel
 displays the point estimate and a warning. Inspect `score_diagnostics` in
 Julia for the number of affected evaluations. When exposure and mediator
 are continuous, the panel also withholds ordinary intervals if the Gaussian
-derivative weight lacks a second moment under the fitted model. See the
-[CausalTargeted design tutorial](https://simonab.github.io/CausalTargeted.jl/dev/tutorial-designs/)
+derivative weight lacks a second moment under the fitted model. When the
+centred frontdoor influence score is constant or numerically indistinguishable
+from zero relative to the outcome scale (`inference_status = :degenerate_score`),
+the Workbench likewise withholds the ordinary standard error and interval and
+reports the reason (`The frontdoor influence score is degenerate (zero variance). Ordinary interval withheld.`).
+See the [CausalTargeted design tutorial](https://simonab.github.io/CausalTargeted.jl/dev/tutorial-designs/)
 for the calculation and the separate linear model.
 
 See [the estimation API](@ref workbench-estimation-api)
