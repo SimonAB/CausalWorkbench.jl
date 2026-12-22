@@ -281,10 +281,19 @@ and cohort score means differ. The Student t reference has `m - 2` residual
 degrees of freedom. It follows from a model with a linear conditional mean
 and independent, homoskedastic Gaussian outcome errors given the cohort scores
 and sampled set. For binary outcomes the interval is a working approximation.
-Under asymmetric heteroskedasticity or quadratic nonlinearity in the prediction
-relationship, unweighted pooled residual sums of squares understate
-leverage-coupled residual dispersion, causing the Student interval to
-undercover, especially at small panel sizes (``m = 5\text{–}10``).
+When the conditional mean curves or error variance changes with the score,
+the Student interval can miss the cohort mean too often, especially with
+five to ten observations. A few subjects with extreme scores can have a
+large influence on the fitted slope. Curvature can also bias the adjusted
+mean. Refitting after each deletion may widen the interval while leaving
+that bias unchanged.
+
+For a small panel, compare observed and cohort score ranges and inspect
+residuals against scores. If the sample omits a region where the response
+might curve, record the extrapolation and assess coverage under plausible
+response laws before using the interval to guide a decision. A variance
+estimate that is accurate on average can still accompany frequent misses
+in one tail. Check both tails separately.
 See [Royall and Cumberland (1981), *JASA* 76, 924–930](https://doi.org/10.1080/01621459.1981.10477742)
 and [the derivation in their proceedings paper, §2.1, Eq. (2.2)](https://www.asasrms.org/Proceedings/papers/1979_030.pdf).
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- Clarify the limits of finite-cohort Student intervals under curvature and
+  unequal prediction errors, including bias and one-sided coverage failures.
+
 ## [0.3.3] - 2026-12-20
 
 ### Changed
