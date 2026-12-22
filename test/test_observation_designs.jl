@@ -58,6 +58,73 @@
         @test only(census.se) == 0
         @test only(census.interval_diagnostics).interval_method === :census
         @test only(census.interval_diagnostics).residual_df === nothing
+        @test only(census.interval_diagnostics).score_range_coverage == 1.0
+        @test only(census.interval_diagnostics).curvature_warning === false
+        @test only(census.interval_diagnostics).warning_reason === nothing
+        @test only(constant.interval_diagnostics).score_range_coverage == 1.0
+        @test only(constant.interval_diagnostics).curvature_warning === false
+        @test only(constant.interval_diagnostics).warning_reason === nothing
+        @test only(wov.interval_diagnostics).score_range_coverage == 1.0
+        @test only(wov.interval_diagnostics).curvature_warning === false
+        @test only(wov.interval_diagnostics).warning_reason === nothing
+
+        @testset "Score range coverage and quadratic curvature diagnostics" begin
+            # Well-covered linear homoskedastic cohort
+            x_lin = collect(range(-2.0, 2.0; length = 20))
+            y_lin = 1.0 .+ 2.0 .* x_lin .+ 0.2 .* [(-1)^i * (i % 3 - 1) for i in 1:20]
+            lin_sample = [1, 3, 6, 8, 11, 13, 16, 18, 20]
+            fit_lin = interval(x_lin, y_lin, lin_sample)
+            diag_lin = only(fit_lin.interval_diagnostics)
+            @test fit_lin.status === :ok
+            @test diag_lin.interval_method === :linear_prediction_t
+            @test diag_lin.score_range_coverage >= 0.75
+            @test diag_lin.curvature_warning === false
+            @test diag_lin.warning_reason === nothing
+
+            # Narrow sampled score range (lower half of cohort scores only)
+            narrow_sample = 1:10
+            fit_narrow = interval(x_lin, y_lin, narrow_sample)
+            diag_narrow = only(fit_narrow.interval_diagnostics)
+            @test fit_narrow.status === :ok
+            @test diag_narrow.score_range_coverage < 0.75
+            @test diag_narrow.score_range_coverage ≈ (x_lin[10] - x_lin[1]) / (x_lin[end] - x_lin[1])
+            @test diag_narrow.curvature_warning === true
+            @test diag_narrow.warning_reason isa String && !isempty(diag_narrow.warning_reason)
+
+            # Quadratic curvature across full score range (y = x^2 + small noise)
+            noise_small = 0.02 .* [(-1)^i for i in 1:20]
+            y_quad = x_lin .^ 2 .+ noise_small
+            fit_quad = interval(x_lin, y_quad, lin_sample)
+            diag_quad = only(fit_quad.interval_diagnostics)
+            @test fit_quad.status === :ok
+            @test diag_quad.score_range_coverage >= 0.75
+            @test diag_quad.curvature_warning === true
+            @test diag_quad.warning_reason isa String && !isempty(diag_quad.warning_reason)
+            # Preserves the linear-prediction interval (does not replace estimator)
+            @test diag_quad.interval_method === :linear_prediction_t
+            @test diag_quad.residual_df == length(lin_sample) - 2
+
+            # Scale and shift invariance of diagnostics
+            fit_quad_scaled = interval(1e-6 .* x_lin .+ 50.0, 100.0 .* y_quad .- 3.0, lin_sample)
+            diag_quad_scaled = only(fit_quad_scaled.interval_diagnostics)
+            @test diag_quad_scaled.score_range_coverage ≈ diag_quad.score_range_coverage
+            @test diag_quad_scaled.curvature_warning === true
+
+            # m == 4 quadratic curvature (threshold > 0.75) vs linear
+            x_m4 = [-2.0, -0.5, 0.5, 2.0, 2.0]
+            y_m4_quad = x_m4 .^ 2 .+ [0.01, -0.01, 0.01, -0.01, 0.0]
+            fit_m4_quad = interval(x_m4, y_m4_quad, 1:4)
+            @test only(fit_m4_quad.interval_diagnostics).curvature_warning === true
+            @test only(fit_m4_quad.interval_diagnostics).warning_reason isa String
+
+            # Two distinct sampled score values at m == 4 cannot identify curvature
+            x_2lev = [0.0, 0.0, 1.0, 1.0, 1.0]
+            y_2lev = [0.0, 0.2, 1.0, 1.3, 1.1]
+            fit_2lev = interval(x_2lev, y_2lev, 1:4)
+            @test fit_2lev.status === :ok
+            @test only(fit_2lev.interval_diagnostics).curvature_warning === false
+            @test only(fit_2lev.interval_diagnostics).warning_reason === nothing
+        end
 
         sim = simulate_observation_designs(; n = 12, budget = 8, budget_mode = :exact)
         comparison = compare_observation_designs(sim; method = :va_ppi_f, design_aware = true)

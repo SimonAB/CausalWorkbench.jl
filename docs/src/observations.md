@@ -298,7 +298,18 @@ See [Royall and Cumberland (1981), *JASA* 76, 924–930](https://doi.org/10.1080
 and [the derivation in their proceedings paper, §2.1, Eq. (2.2)](https://www.asasrms.org/Proceedings/papers/1979_030.pdf).
 
 Inspect `interval_diagnostics` for the interval method, sample size,
-residual degrees of freedom and contribution from slope uncertainty. A cohort-wide
+residual degrees of freedom and contribution from slope uncertainty. For
+`:linear_prediction_t` visits, `interval_diagnostics` also records
+`score_range_coverage` (the fraction of the full cohort score range
+``[\min x, \max x]`` spanned by the sampled scores), `curvature_warning`,
+and `warning_reason`. The diagnostic flags `curvature_warning = true` without
+replacing the linear-prediction interval when `score_range_coverage < 0.75`
+(substantial extrapolation beyond the sampled score range) or when ``m \ge 4``
+and a prespecified quadratic term in the centred, scaled sampled scores explains
+a large share of the linear residuals (``R^2_{\mathrm{quad}} > 0.75`` at
+``m = 4`` or ``R^2_{\mathrm{quad}} > 0.50`` for ``m \ge 5``). Non-adjusted and
+census visits keep `score_range_coverage = 1.0`, `curvature_warning = false`, and
+`warning_reason = nothing`. A cohort-wide
 constant score uses the unadjusted calculation. In a partial sample, regression
 adjustment requires at least three observations and variation in sampled scores.
 The unadjusted calculation requires at least two observations. If any visit

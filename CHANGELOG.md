@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-22
+
+### Added
+
+- Finite-cohort `interval_diagnostics` include `score_range_coverage`,
+  `curvature_warning`, and `warning_reason` to flag narrow sampled score
+  coverage (`< 0.75`) or strong quadratic residual curvature while preserving
+  the linear-prediction interval and restriction.
+
 ### Documentation
 
 - Clarify the limits of finite-cohort Student intervals under curvature and

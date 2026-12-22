@@ -554,6 +554,9 @@ function _finite_cohort_visit_interval(sc, t, method, level)
         visit = t, cohort_size = n, sampled = m, fpc,
         status = :ok, reason = nothing, interval_method = :census,
         residual_df = nothing, slope_variance_factor = 0.0,
+        score_range_coverage = 1.0,
+        curvature_warning = false,
+        warning_reason = nothing,
     )
     blocked(d, reason) = (;
         diagnostics = merge(d, (; status = :blocked, reason)),
@@ -595,6 +598,8 @@ function _finite_cohort_visit_interval(sc, t, method, level)
     centred_y .-= mean(centred_y)
     residuals = centred_y
     slope_variance_factor = 0.0
+    centred_x = nothing
+    sxx = 0.0
     if adjusted
         sampled_x = x[observed]
         # Centre relative to a sampled value before scaling. This preserves
@@ -604,21 +609,61 @@ function _finite_cohort_visit_interval(sc, t, method, level)
         scale > 0 || return blocked(diagnostics,
             "Visit $t has no variation in sampled predictions despite variation in the cohort.")
         scaled_x = shifted_x ./ scale
+        cohort_scaled_x = (x .- first(sampled_x)) ./ scale
         x_mean = mean(scaled_x)
         centred_x = scaled_x .- x_mean
         sxx = sum(abs2, centred_x)
-        imbalance = mean((x .- first(sampled_x)) ./ scale) - x_mean
+        imbalance = mean(cohort_scaled_x) - x_mean
         slope = dot(centred_x, centred_y) / sxx
         estimate += slope * imbalance
         residuals = centred_y .- slope .* centred_x
         slope_variance_factor = abs2(imbalance) / sxx
-        diagnostics = merge(diagnostics, (; slope_variance_factor))
+        cohort_min, cohort_max = extrema(cohort_scaled_x)
+        cohort_span = cohort_max - cohort_min
+        sampled_min, sampled_max = extrema(scaled_x)
+        score_range_coverage = cohort_span > 0 ?
+            clamp((sampled_max - sampled_min) / cohort_span, 0.0, 1.0) : 1.0
+        diagnostics = merge(diagnostics, (; slope_variance_factor, score_range_coverage))
     end
 
     residual_norm = LinearAlgebra.norm(residuals)
     if residual_norm <= (eps(Float64) * m) * LinearAlgebra.norm(centred_y)
         return blocked(diagnostics,
             "Visit $t has no estimable residual variation for a non-census interval.")
+    end
+
+    if adjusted
+        r2_quad = 0.0
+        if m >= 4
+            quad_term = centred_x .^ 2
+            quad_centred = quad_term .- mean(quad_term)
+            quad_norm = LinearAlgebra.norm(quad_centred)
+            if quad_norm > 0
+                quad_ortho = quad_centred .- (dot(quad_centred, centred_x) / sxx) .* centred_x
+                quad_ortho_norm = LinearAlgebra.norm(quad_ortho)
+                if quad_ortho_norm > (sqrt(eps(Float64)) * m) * quad_norm
+                    r2_quad = clamp(
+                        abs2(dot(residuals, quad_ortho) / (residual_norm * quad_ortho_norm)),
+                        0.0, 1.0,
+                    )
+                end
+            end
+        end
+        quad_threshold = m == 4 ? 0.75 : 0.50
+        extrapolation_flag = diagnostics.score_range_coverage < 0.75
+        quadratic_flag = m >= 4 && r2_quad > quad_threshold
+        if extrapolation_flag || quadratic_flag
+            pct = round(100 * diagnostics.score_range_coverage; digits = 1)
+            r2_str = round(r2_quad; digits = 3)
+            warning_reason = if extrapolation_flag && quadratic_flag
+                "Visit $t sampled scores cover $(pct)% of the cohort score range (< 75%) and quadratic curvature explains $(round(100 * r2_quad; digits = 1))% of linear residual variance (R^2_quad = $r2_str > $quad_threshold)."
+            elseif extrapolation_flag
+                "Visit $t sampled scores cover $(pct)% of the cohort score range (< 75%); linear extrapolation may be sensitive to curvature."
+            else
+                "Visit $t linear residuals show quadratic curvature (R^2_quad = $r2_str > $quad_threshold at m = $m); linear-prediction coverage may degrade."
+            end
+            diagnostics = merge(diagnostics, (; curvature_warning = true, warning_reason))
+        end
     end
 
     # Royall and Cumberland (1979), Eq. (2.2), scaled to a cohort mean.
