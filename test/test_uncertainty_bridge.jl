@@ -311,6 +311,7 @@ import Bonito
             rows = base,
             ids = reverse(ids),
             retain = true,
+            iid = true,
         )
         bands_unaligned = workbench_trajectory_bands(u_trt; paired_reference = u_ctrl_rev)
         @test bands_unaligned.paired_effect_available == false
@@ -326,10 +327,47 @@ import Bonito
             rows = base,
             ids = ids,
             retain = true,
+            iid = true,
         )
         bands_bad_pair = workbench_trajectory_bands(u_trt; paired_reference = u_ctrl_diff_pair)
         @test bands_bad_pair.paired_effect_available == false
         @test occursin("pairing", bands_bad_pair.paired_effect.reason)
+
+        # 3b. Incompatible context fields (population, conditioning, horizon), iid, and independent_draws
+        u_ctrl_diff_pop = joint_uncertainty(
+            labels_t, nothing; kind = :posterior,
+            context = merge(ctx_posterior, (population = :cohort_b,)),
+            source = :draws, rows = base, ids = ids, retain = true, iid = true,
+        )
+        bands_bad_pop = workbench_trajectory_bands(u_trt; paired_reference = u_ctrl_diff_pop)
+        @test bands_bad_pop.paired_effect_available == false
+        @test occursin("population", bands_bad_pop.paired_effect.reason)
+
+        u_ctrl_diff_cond = joint_uncertainty(
+            labels_t, nothing; kind = :posterior,
+            context = merge(ctx_posterior, (conditioning = :unconditional,)),
+            source = :draws, rows = base, ids = ids, retain = true, iid = true,
+        )
+        bands_bad_cond = workbench_trajectory_bands(u_trt; paired_reference = u_ctrl_diff_cond)
+        @test bands_bad_cond.paired_effect_available == false
+        @test occursin("conditioning", bands_bad_cond.paired_effect.reason)
+
+        u_ctrl_diff_iid = joint_uncertainty(
+            labels_t, nothing; kind = :posterior, context = ctx_posterior,
+            source = :draws, rows = base, ids = ids, retain = true, iid = false,
+        )
+        bands_bad_iid = workbench_trajectory_bands(u_trt; paired_reference = u_ctrl_diff_iid)
+        @test bands_bad_iid.paired_effect_available == false
+        @test occursin("iid", bands_bad_iid.paired_effect.reason)
+
+        ctx_ind = merge(ctx_posterior, (noise_coupling = :independent_draws,))
+        u_ind_a = joint_uncertainty(labels_t, nothing; kind = :posterior, context = ctx_ind,
+            source = :draws, rows = u_trt.rows, ids = ids, retain = true, iid = true)
+        u_ind_b = joint_uncertainty(labels_t, nothing; kind = :posterior, context = ctx_ind,
+            source = :draws, rows = base, ids = ids, retain = true, iid = true)
+        bands_ind = workbench_trajectory_bands(u_ind_a; paired_reference = u_ind_b)
+        @test bands_ind.paired_effect_available == false
+        @test occursin("independent_draws", bands_ind.paired_effect.reason)
 
         # 4. Unavailable trajectory uncertainty
         u_unavail = joint_uncertainty(labels_t, zeros(T); kind = :sampling, context = ctx_sampling, status = :blocked)

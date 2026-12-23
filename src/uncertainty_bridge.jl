@@ -508,13 +508,27 @@ function _paired_trajectory_effect(
     if u.rows === nothing || ref.rows === nothing
         return refusal("paired trajectory effect unavailable: retained paired draws are required on both inputs (absent cross-trajectory covariance)")
     end
-    if u.metadata.source !== ref.metadata.source || u.metadata.kind !== ref.metadata.kind
-        return refusal("paired trajectory effect unavailable: incompatible uncertainty kind or source")
+    if u.metadata.source !== ref.metadata.source || u.metadata.kind !== ref.metadata.kind ||
+       u.metadata.iid != ref.metadata.iid
+        return refusal("paired trajectory effect unavailable: incompatible uncertainty kind, source, or iid flag")
+    end
+    if size(u.rows) != size(ref.rows)
+        return refusal("paired trajectory effect unavailable: retained row dimensions differ ($(size(u.rows)) vs $(size(ref.rows)))")
     end
     p_u = get(u.metadata.context, :pairing, nothing)
     p_r = get(ref.metadata.context, :pairing, nothing)
     if p_u === nothing || ismissing(p_u) || p_r === nothing || ismissing(p_r) || !isequal(p_u, p_r)
         return refusal("paired trajectory effect unavailable: inputs do not share a valid context.pairing identifier")
+    end
+    ctx_u = Dict(k => v for (k, v) in pairs(u.metadata.context) if k !== :intervention)
+    ctx_r = Dict(k => v for (k, v) in pairs(ref.metadata.context) if k !== :intervention)
+    if !isequal(ctx_u, ctx_r)
+        mismatched = sort([string(k) for k in union(keys(ctx_u), keys(ctx_r))
+                           if !haskey(ctx_u, k) || !haskey(ctx_r, k) || !isequal(ctx_u[k], ctx_r[k])])
+        return refusal("paired trajectory effect unavailable: incompatible context fields ($(join(mismatched, ", ")))")
+    end
+    if get(u.metadata.context, :noise_coupling, nothing) === :independent_draws
+        return refusal("paired trajectory effect unavailable: independent_draws cannot establish cross-trajectory pairing")
     end
     if u.ids === nothing || ref.ids === nothing || !isequal(u.ids, ref.ids)
         return refusal("paired trajectory effect unavailable: row IDs are missing or unaligned")
