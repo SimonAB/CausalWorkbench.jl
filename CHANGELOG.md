@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Uncertainty propagation bridge (`src/uncertainty_bridge.jl`) integrating `CausalDynamics.JointUncertainty`:
+  - `workbench_uncertainty_summary` (VP10.01) exposing estimate, variance, SE, normal intervals, `interval_interpretation`, `available_components`, zero-variance-safe `correlations`, `numerical_precision` via `mean_mcse`, merged `approximation_diagnostics`, and `confidence_set_topology` preserving `_workbench_confidence_pair` JSON bounds.
+  - `compare_policies_workbench` (VP10.02) consuming joint multi-policy `JointUncertainty` for contrast variances via `contrast_uncertainty`, while preserving exploratory point rankings, keeping automatic recommendations out of scope, and explicitly refusing contrast variance for unavailable or separate marginal policy inputs.
+  - `workbench_trajectory_bands` (VP10.03) computing pointwise and simultaneous sup-t trajectory bands plus aligned paired trajectory difference bands when `paired_reference` shares `context.pairing` and row `ids`.
+  - `workbench_uncertainty_payload` and `to_uncertainty_julia_code` (VP10.04) exporting structured provenance and reproducible `CausalDynamics` Julia code, wired into `WorkbenchAgentSession` (`register_uncertainty!`) and the `inspect_uncertainty` / `compare_policies` MCP JSON-RPC tools with exact Julia/JSON parity.
+
 ## [0.3.4] - 2026-12-22
 
 ### Added

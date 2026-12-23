@@ -38,6 +38,7 @@ include("observation_analysis.jl")
 include("observation_panel.jl")
 include("observation_designs.jl")
 include("observation_export.jl")
+include("uncertainty_bridge.jl")
 include("quarto_export.jl")
 include("dynamic_panel.jl")
 export DynamicWorkbenchSession, dynamic_model_payload, dynamic_model_command!, dynamic_model_panel, export_dynamic_widget
@@ -60,7 +61,9 @@ export export_observation_widget, write_observation_widget
 export bind_data_columns, implied_independences, test_implications
 export estimate_from_workbench, to_estimation_julia_code, workbench_data_payload
 export export_quarto_widget, write_quarto_widget
-export WorkbenchAgentSession, mcp_tool_schemas, handle_jsonrpc, serve_mcp_stdio
+export WorkbenchAgentSession, register_uncertainty!, mcp_tool_schemas, handle_jsonrpc, serve_mcp_stdio
+export workbench_uncertainty_summary, compare_policies_workbench, workbench_trajectory_bands
+export workbench_uncertainty_payload, to_uncertainty_julia_code
 export SharedWorkbenchRoom, SharedWorkbenchHandle, save_room, load_room
 export dispatch_shared_command!, shared_workbench, share_workbench
 export temporal_panel, simulation_panel, data_panel, workbench_drawer_panel

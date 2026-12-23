@@ -21,6 +21,7 @@ import Bonito
     include("test_mcp_observations.jl")
     include("test_workbench_extended.jl")
     include("test_mediation_bridge.jl")
+    include("test_uncertainty_bridge.jl")
     include("data_panel_routes.jl")
     include("test_simulation_schedule.jl")
     # Classic treatment-confounder feedback: A_t -> L_{t+1}, L_t -> A_t, L_t -> Y_t, A_t -> Y_{t+1}
@@ -993,8 +994,8 @@ import Bonito
             list_resp = call_rpc("tools/list", Dict{String, Any}(), 2)
             tools = list_resp["result"]["tools"]
             schemas = mcp_tool_schemas()
-            @test length(tools) == 18
-            @test length(schemas) == 18
+            @test length(tools) == 20
+            @test length(schemas) == 20
             for t in tools
                 @test haskey(t, "name") && !isempty(t["name"])
                 @test haskey(t, "description") && !isempty(t["description"])

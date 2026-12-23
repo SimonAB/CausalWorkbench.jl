@@ -2,26 +2,53 @@
 
 """
     WorkbenchAgentSession(state=DAGState(; graph_kind=:digraph);
-        data=nothing, observation_binding=nothing)
+        data=nothing, observation_binding=nothing,
+        uncertainty_objects=Dict{String, Any}())
 
 Thread-safe stateful session backing the local JSON-RPC 2.0 / MCP command bus.
 Every mutation passes through `DAGMakie.apply_command!` with atomic validation
-and full undo/redo history. Optionally holds a DataFrame `data` and a
-validated `observation_binding` from [`bind_observations`](@ref) for read-only
-aggregate observation inspection.
+and full undo/redo history. Optionally holds a DataFrame `data`, a validated
+`observation_binding` from [`bind_observations`](@ref) for read-only aggregate
+observation inspection, and named `CausalDynamics.JointUncertainty` objects in
+`uncertainty_objects` (via [`register_uncertainty!`](@ref)).
 """
 mutable struct WorkbenchAgentSession
     state::DAGState
     data::Union{Nothing, DataFrames.DataFrame}
     observation_binding::Any
+    uncertainty_objects::Dict{String, Any}
     lock::ReentrantLock
 end
 
-WorkbenchAgentSession(
+function WorkbenchAgentSession(
     state::DAGState = DAGState(; graph_kind = :digraph);
     data::Union{Nothing, DataFrames.DataFrame} = nothing,
     observation_binding::Any = nothing,
-) = WorkbenchAgentSession(deepcopy(state), data, observation_binding, ReentrantLock())
+    uncertainty_objects::AbstractDict{<:AbstractString, <:Any} = Dict{String, Any}(),
+)
+    objs = Dict{String, Any}(string(k) => v for (k, v) in uncertainty_objects)
+    return WorkbenchAgentSession(deepcopy(state), data, observation_binding, objs, ReentrantLock())
+end
+
+"""
+    register_uncertainty!(session::WorkbenchAgentSession, name::AbstractString,
+        u::CausalDynamics.JointUncertainty)
+
+Register a named `CausalDynamics.JointUncertainty` object on `session` for
+inspection via the `inspect_uncertainty` and `compare_policies` MCP tools.
+"""
+function register_uncertainty!(
+    session::WorkbenchAgentSession,
+    name::AbstractString,
+    u::CausalDynamics.JointUncertainty,
+)
+    key = strip(string(name))
+    isempty(key) && throw(ArgumentError("Uncertainty object name cannot be empty."))
+    lock(session.lock) do
+        session.uncertainty_objects[key] = u
+    end
+    return session
+end
 
 """
     mcp_tool_schemas() -> Vector{NamedTuple}
@@ -80,6 +107,25 @@ function mcp_tool_schemas()
                "correction" => Dict("type" => "string", "description" => "Covariance correction: none, df, or md."),
                "experimental" => Dict("type" => "boolean", "description" => "Opt-in flag for experimental DR-VA-PPI."),
                "conditional_means" => Dict("type" => "array", "items" => Dict("type" => "string"), "description" => "External conditional-mean column names per visit for experimental DR-VA-PPI."),
+           ))),
+        (; name = "inspect_uncertainty", description = "Inspect a registered JointUncertainty object, returning summary, interval interpretation, correlations, numerical precision, diagnostics, confidence-set topology, trajectory bands, provenance, and Julia code.",
+           inputSchema = Dict("type" => "object", "properties" => Dict(
+               "name" => Dict("type" => "string", "description" => "Registered uncertainty object name (optional when exactly one object is registered)."),
+               "level" => Dict("type" => "number", "description" => "Confidence or credible interval level strictly between 0 and 1 (default 0.95)."),
+               "numerical_precision" => Dict("type" => "object", "description" => "Optional numerical precision override object."),
+               "approximation_diagnostics" => Dict("type" => "object", "description" => "Optional additional approximation diagnostics."),
+               "confidence_sets" => Dict("type" => "array", "description" => "Optional confidence set interval pairs [[lo, hi], ...]."),
+               "include_trajectory_bands" => Dict("type" => "boolean", "description" => "Include pointwise and simultaneous sup-t trajectory bands."),
+               "times" => Dict("type" => "array", "items" => Dict("type" => "number"), "description" => "Optional time coordinates for trajectory bands."),
+               "paired_reference" => Dict("type" => "string", "description" => "Optional registered reference JointUncertainty name for paired trajectory effect bands."),
+               "n_sim" => Dict("type" => "integer", "description" => "Simulation draws for Gaussian sup-t bands (default 4000)."),
+               "seed" => Dict("type" => "integer", "description" => "RNG seed for Gaussian sup-t bands (default 42)."),
+           ))),
+        (; name = "compare_policies", description = "Compare policies using a registered joint multi-policy JointUncertainty or a list of separate marginal JointUncertainty objects, preserving exploratory point rankings and refusing unbacked contrast variance.",
+           inputSchema = Dict("type" => "object", "properties" => Dict(
+               "name" => Dict("type" => "string", "description" => "Registered joint multi-policy JointUncertainty name."),
+               "names" => Dict("type" => "array", "items" => Dict("type" => "string"), "description" => "Array of registered marginal policy JointUncertainty names."),
+               "level" => Dict("type" => "number", "description" => "Confidence or credible interval level strictly between 0 and 1 (default 0.95)."),
            ))),
     ]
 end
@@ -301,8 +347,79 @@ function _dispatch_tool(session::WorkbenchAgentSession, name::AbstractString, ar
             payload...,
             package_versions = _observation_package_versions(),
         ))
+    elseif name == "inspect_uncertainty"
+        name_raw = get(args, "name", nothing)
+        name_str = name_raw === nothing ? nothing : string(name_raw)
+        u = _resolve_uncertainty_object(session, name_str)
+        lvl_raw = get(args, "level", nothing)
+        lvl_raw isa Bool && throw(ArgumentError("level must be numeric, not Bool."))
+        level = lvl_raw === nothing ? 0.95 : Float64(lvl_raw)
+        numerical_precision = get(args, "numerical_precision", nothing)
+        approximation_diagnostics = get(args, "approximation_diagnostics", nothing)
+        confidence_sets = get(args, "confidence_sets", nothing)
+        inc_raw = get(args, "include_trajectory_bands", nothing)
+        inc_raw !== nothing && !(inc_raw isa Bool) && throw(ArgumentError("include_trajectory_bands must be a Bool."))
+        include_trajectory_bands = inc_raw === nothing ? false : inc_raw
+        times = get(args, "times", nothing)
+        nsim_raw = get(args, "n_sim", nothing)
+        nsim_raw isa Bool && throw(ArgumentError("n_sim must be an integer, not Bool."))
+        n_sim = nsim_raw === nothing ? 4000 : Int(nsim_raw)
+        seed_raw = get(args, "seed", nothing)
+        seed_raw isa Bool && throw(ArgumentError("seed must be an integer, not Bool."))
+        seed = seed_raw === nothing ? 42 : Int(seed_raw)
+        ref_raw = get(args, "paired_reference", nothing)
+        paired_reference = ref_raw === nothing ? nothing : _resolve_uncertainty_object(session, string(ref_raw))
+        return workbench_uncertainty_payload(
+            u;
+            level,
+            numerical_precision,
+            approximation_diagnostics,
+            confidence_sets,
+            times,
+            include_trajectory_bands,
+            n_sim,
+            rng = MersenneTwister(seed),
+            paired_reference,
+        )
+    elseif name == "compare_policies"
+        lvl_raw = get(args, "level", nothing)
+        lvl_raw isa Bool && throw(ArgumentError("level must be numeric, not Bool."))
+        level = lvl_raw === nothing ? 0.95 : Float64(lvl_raw)
+        name_raw = get(args, "name", nothing)
+        names_raw = get(args, "names", nothing)
+        name_raw !== nothing && names_raw !== nothing &&
+            throw(ArgumentError("Specify either \"name\" or \"names\", not both."))
+        if names_raw !== nothing
+            names_raw isa AbstractVector ||
+                throw(ArgumentError("\"names\" must be an array of registered uncertainty object names."))
+            policies = CausalDynamics.JointUncertainty[
+                _resolve_uncertainty_object(session, string(n)) for n in names_raw
+            ]
+            return compare_policies_workbench(policies; level)
+        end
+        name_str = name_raw === nothing ? nothing : string(name_raw)
+        u = _resolve_uncertainty_object(session, name_str)
+        return compare_policies_workbench(u; level)
     end
     throw(ArgumentError("Unknown workbench tool \"$name\"."))
+end
+
+function _resolve_uncertainty_object(session::WorkbenchAgentSession, name::Union{Nothing, AbstractString})
+    objs = session.uncertainty_objects
+    if name === nothing
+        length(objs) == 1 || throw(ArgumentError(
+            isempty(objs) ? "No uncertainty objects registered in this WorkbenchAgentSession." :
+            "Multiple uncertainty objects registered; specify \"name\" ($(join(sort!(collect(keys(objs))), ", "))).",
+        ))
+        u = first(values(objs))
+    else
+        key = strip(string(name))
+        haskey(objs, key) || throw(ArgumentError("Unknown uncertainty object \"$key\"."))
+        u = objs[key]
+    end
+    u isa CausalDynamics.JointUncertainty ||
+        throw(ArgumentError("Registered object is not a CausalDynamics.JointUncertainty."))
+    return u
 end
 
 """

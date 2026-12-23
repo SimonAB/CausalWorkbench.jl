@@ -114,6 +114,27 @@ handle_jsonrpc
 serve_mcp_stdio
 ```
 
+## Joint uncertainty, policy comparison and trajectory bands
+
+Inspect `CausalDynamics.JointUncertainty` objects with explicit interval
+interpretation, available variance components, correlations, numerical
+precision, approximation diagnostics and confidence-set topology.
+[`compare_policies_workbench`](@ref) preserves exploratory point rankings while
+showing explicitly when contrast variance cannot be calculated from marginal
+inputs alone; utilities, risk preferences and automatic recommendations remain
+out of scope. [`workbench_trajectory_bands`](@ref) computes pointwise and
+simultaneous sup-t bands alongside paired trajectory effect uncertainty, while
+keeping `DAGMakie.jl` responsible for visualisation only.
+
+```@docs
+workbench_uncertainty_summary
+compare_policies_workbench
+workbench_trajectory_bands
+workbench_uncertainty_payload
+to_uncertainty_julia_code
+register_uncertainty!
+```
+
 ## Experimental dynamic models
 
 ```@docs
