@@ -50,7 +50,7 @@ CausalWorkbench.dag_studio(miguel_kremer_temporal_spec(); horizon=3)
 
 **Primary citation:** Hernán, M. A., & Robins, J. M. (2020). *Causal Inference: What If*. Chapman & Hall/CRC. Public extract: [`causaldata::nhefs`](https://vincentarelbundock.github.io/Rdatasets/doc/causaldata/nhefs.html).
 
-The showcase in `scripts/showcases/nhefs/cdm.jl` builds an annual `:quit` → `:weight` `TemporalDAGSpec` and `DiscreteTimeCDM` calibrated to the textbook IPW order of magnitude (`≈ +3.2` kg). Shared-`U` trajectories contrast sustained abstinence (`+3.50` kg by year 11 versus continued smoking) with a one-year quit pulse (`+0.32` kg retained). `scripts/showcases/nhefs/temporal_figure.jl` verifies workbench/CDM edge parity on the `t = 1 → 2` transition.
+The showcase in `scripts/showcases/nhefs/cdm.jl` builds an annual `:quit` → `:weight` `TemporalDAGSpec` and `DiscreteTimeCDM` with assumed weight drifts chosen near the textbook IPW estimate (`≈ +3.4` kg). Shared-`U` trajectories contrast sustained abstinence (`+3.50` kg by year 11 versus continued smoking) with a one-year quit pulse (`+0.32` kg); both restate the assumed drifts and are not estimates. `scripts/showcases/nhefs/temporal_figure.jl` verifies workbench/CDM edge parity on the `t = 1 → 2` transition.
 
 ![Two-slice NHEFS cessation–weight temporal transition](assets/showcases/nhefs_temporal_graph.svg)
 
