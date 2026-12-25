@@ -5,6 +5,16 @@ All notable changes to CausalWorkbench.jl will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-25
+
+### Added
+
+- `diagnose_longitudinal_query(::TemporalUnrolling, ::TemporalEffectQuery; ...)` method dispatching `CausalDynamics.TemporalEffectQuery` objects directly onto the unrolled longitudinal identification diagnostics.
+
+### Changed
+
+- Expose configurable `max_path_nodes = 40` and `max_path_edges = 160` (defaulting to `max(160, 4 * max_path_nodes)`) in `diagnose_longitudinal_query` and forward them to `DAGMakie.evaluate_query` so medium-sized biological temporal DAGs retain causal and biasing edge lists.
+
 ## [0.3.5] - 2026-12-23
 
 ### Added

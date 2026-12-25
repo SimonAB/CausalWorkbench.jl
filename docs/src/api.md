@@ -10,8 +10,12 @@ CausalWorkbench
 
 Studio graph nodes become `TemporalNodeSpec`s through `to_temporal_spec`. The
 node metadata controls temporal support and representation, and directed edge
-lags determine how occasions connect. For the core types and indexing rules,
-see [Unrolling and querying in CausalDynamics](https://simonab.github.io/CausalDynamics.jl/dev/api/time_graphs/#Unrolling-and-querying).
+lags determine how occasions connect. `diagnose_longitudinal_query` also accepts
+a `CausalDynamics.TemporalEffectQuery` directly and exposes `max_path_nodes = 40`
+and `max_path_edges = 160` (forwarded to `DAGMakie.evaluate_query`) so
+medium-sized temporal DAGs retain causal and biasing edge lists. For the core
+types and indexing rules, see
+[Unrolling and querying in CausalDynamics](https://simonab.github.io/CausalDynamics.jl/dev/api/time_graphs/#Unrolling-and-querying).
 
 ```@docs
 to_temporal_spec

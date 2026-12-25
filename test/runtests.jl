@@ -71,6 +71,53 @@ import Bonito
         @test any(contains("Treatment–confounder feedback"), res.diagnostics)
     end
 
+    @testset "TemporalEffectQuery dispatch and 22-node path edge population" begin
+        # 2 global nodes + 4 pointwise nodes over t = 0:4 => 22 nodes, > 32 edges
+        spec22 = TemporalDAGSpec(
+            nodes = [
+                TemporalNodeSpec(:G; temporal_support = GlobalSupport()),
+                TemporalNodeSpec(:B; temporal_support = FromOnsetSupport(0)),
+                TemporalNodeSpec(:W),
+                TemporalNodeSpec(:A),
+                TemporalNodeSpec(:L),
+                TemporalNodeSpec(:Y),
+            ],
+            edges = [
+                LaggedEdge(:G, :L, 0),
+                LaggedEdge(:B, :A, 0),
+                LaggedEdge(:W, :A, 0),
+                LaggedEdge(:W, :Y, 0),
+                LaggedEdge(:L, :A, 0),
+                LaggedEdge(:L, :Y, 0),
+                LaggedEdge(:A, :Y, 0),
+                LaggedEdge(:A, :L, 1),
+                LaggedEdge(:L, :L, 1),
+                LaggedEdge(:Y, :Y, 1),
+            ],
+        )
+        u22 = unroll_temporal_dag(spec22, 4)
+        @test Graphs.nv(u22.graph) == 22
+        @test Graphs.ne(u22.graph) > 32
+
+        q = CausalDynamics.TemporalEffectQuery(:A, :Y, 0, 4)
+        res_q = diagnose_longitudinal_query(u22, q)
+        res_pos = diagnose_longitudinal_query(u22, :A, 0, :Y, 4)
+
+        @test res_q.exposure == res_pos.exposure
+        @test res_q.outcome == res_pos.outcome
+        @test res_q.causal_edges == res_pos.causal_edges
+        @test res_q.biasing_edges == res_pos.biasing_edges
+        @test res_q.open_edges == res_pos.open_edges
+        @test res_q.blocked_edges == res_pos.blocked_edges
+        @test !any(contains("Path display omitted"), res_q.estimand_diagnostics)
+        @test !isempty(res_q.causal_edges)
+        @test !isempty(res_q.biasing_edges)
+        @test !isempty(res_q.open_edges)
+
+        res_cond = diagnose_longitudinal_query(u22, q; conditioning = [:W, :L])
+        @test !isempty(res_cond.blocked_edges)
+    end
+
     @testset "Temporal Julia code export" begin
         code = to_temporal_julia_code(state, 2)
         @test occursin("TemporalDAGSpec", code)

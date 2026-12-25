@@ -331,6 +331,8 @@ function _evaluate_unrolled_estimand(
     latent::AbstractVector{Symbol} = Symbol[],
     intervention_preview::AbstractVector{Symbol} = Symbol[],
     label_map::AbstractDict{Symbol, String} = Dict{Symbol, String}(),
+    max_path_nodes::Int = 40,
+    max_path_edges::Int = max(160, 4 * max_path_nodes),
 )
     u_state = DAGState(; graph_kind = :dag)
     idx_to_label = Dict{String, String}()
@@ -366,7 +368,7 @@ function _evaluate_unrolled_estimand(
         estimand = estimand,
     )))
 
-    qres = DAGMakie.evaluate_query(u_state)
+    qres = DAGMakie.evaluate_query(u_state; max_path_nodes, max_path_edges)
     parse_idx(id::NodeID) = parse(Int, SubString(id.value, 3))
     to_pairs(edges) = [(parse_idx(s), parse_idx(d)) for (s, d, _) in edges]
     return (;
@@ -406,6 +408,8 @@ function diagnose_longitudinal_query(
     latent::AbstractVector{Symbol} = Symbol[],
     intervention_preview::AbstractVector{Symbol} = Symbol[],
     label_map::AbstractDict{Symbol, String} = Dict{Symbol, String}(),
+    max_path_nodes::Int = 40,
+    max_path_edges::Int = max(160, 4 * max_path_nodes),
 )
     g = unrolling.graph
     diagnostics = String[]
@@ -448,6 +452,7 @@ function diagnose_longitudinal_query(
     eq = _evaluate_unrolled_estimand(
         unrolling, x_idx, y_idx;
         estimand, conditioning, latent, intervention_preview, label_map,
+        max_path_nodes, max_path_edges,
     )
 
     return (;
@@ -471,6 +476,30 @@ function diagnose_longitudinal_query(
         biasing_edges = eq.biasing_edges,
         blocked_edges = eq.blocked_edges,
         open_edges = eq.open_edges,
+    )
+end
+
+"""
+    diagnose_longitudinal_query(unrolling, query::CausalDynamics.TemporalEffectQuery; kwargs...)
+
+Evaluate longitudinal identification for a `CausalDynamics.TemporalEffectQuery`
+by forwarding to `diagnose_longitudinal_query(unrolling, query.treatment,
+query.t_treat, query.outcome, query.t_outcome; kwargs...)`.
+"""
+function diagnose_longitudinal_query(
+    unrolling::CausalDynamics.TemporalUnrolling,
+    query::CausalDynamics.TemporalEffectQuery;
+    kwargs...,
+)
+    treat = query.treatment isa AbstractString ? Symbol(query.treatment) : query.treatment
+    out = query.outcome isa AbstractString ? Symbol(query.outcome) : query.outcome
+    return diagnose_longitudinal_query(
+        unrolling,
+        treat,
+        query.t_treat,
+        out,
+        query.t_outcome;
+        kwargs...,
     )
 end
 
