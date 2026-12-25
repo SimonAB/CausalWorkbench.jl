@@ -16,10 +16,10 @@ CausalMediation = {rev = "main", url = "https://github.com/SimonAB/CausalMediati
 DAGMakie = {rev = "main", url = "https://github.com/SimonAB/DAGMakie.jl.git"}
 
 [compat]
-CausalDynamics = "0.10"
-CausalTargeted = "0.9.3"
-CausalMediation = "0.3.7"
-DAGMakie = "0.5"
+CausalDynamics = "0.10, 0.11"
+CausalTargeted = "0.9.3, 0.10"
+CausalMediation = "0.3.7, 0.4"
+DAGMakie = "0.5, 0.6"
 DataFrames = "1"
 Documenter = "1"
 Graphs = "1"
