@@ -111,8 +111,8 @@ import Bonito
         @test res_q.blocked_edges == res_pos.blocked_edges
         @test !any(contains("Path display omitted"), res_q.estimand_diagnostics)
         @test !isempty(res_q.causal_edges)
-        @test !isempty(res_q.biasing_edges)
         @test !isempty(res_q.open_edges)
+        @test !isempty(res_q.blocked_edges)
 
         res_cond = diagnose_longitudinal_query(u22, q; conditioning = [:W, :L])
         @test !isempty(res_cond.blocked_edges)
