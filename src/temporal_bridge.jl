@@ -443,11 +443,32 @@ function diagnose_longitudinal_query(
         )
     end
 
-    point_adj = CausalDynamics.temporal_backdoor_adjustment_nodes(
+    unrestricted_point_adj = CausalDynamics.temporal_backdoor_adjustment_nodes(
         unrolling, exposure_var, t_exp, outcome_var, t_out,
     )
-    point_labels = point_adj === nothing ? String[] :
-        [t === nothing ? string(v) : string(v, "[", t, "]") for (v, t) in point_adj]
+    latent_set = Set(latent)
+    point_name((v, t)) = t === nothing ? string(v) : string(v, "[", t, "]")
+    is_latent_node(node) = first(node) in latent_set || Symbol(point_name(node)) in latent_set
+    unrestricted_point_labels = unrestricted_point_adj === nothing ? String[] :
+        sort!(point_name.(collect(unrestricted_point_adj)))
+    point_adj = unrestricted_point_adj
+    if point_adj !== nothing && any(is_latent_node, point_adj)
+        # With no selection nodes this is the ordinary backdoor search.
+        # An eligible measured separator can lie beyond the latent parent.
+        names = Dict(i => Symbol(point_name(node)) for (i, node) in enumerate(unrolling.index_node))
+        forbidden = Symbol[names[i] for (i, node) in enumerate(unrolling.index_node) if is_latent_node(node)]
+        point_adj = CausalDynamics.find_selection_adjustment(
+            g, names, names[x_idx], names[y_idx], Symbol[]; forbidden,
+        )
+        point_labels = point_adj === nothing ? String[] : sort!(string.(point_adj))
+    else
+        point_labels = copy(unrestricted_point_labels)
+    end
+    if unrestricted_point_adj !== nothing && point_adj === nothing
+        push!(diagnostics,
+            "The unrestricted temporal backdoor set uses declared latent node(s); no measured-data backdoor set was certified.",
+        )
+    end
 
     eq = _evaluate_unrolled_estimand(
         unrolling, x_idx, y_idx;
@@ -462,6 +483,8 @@ function diagnose_longitudinal_query(
         feedback_nodes,
         point_adjustment = point_labels,
         point_identifiable = point_adj !== nothing,
+        unrestricted_point_adjustment = unrestricted_point_labels,
+        unrestricted_point_identifiable = unrestricted_point_adj !== nothing,
         strategy = isempty(feedback_nodes) ?
             (point_adj !== nothing ? :temporal_backdoor : :not_identified) :
             :sequential_g_methods,

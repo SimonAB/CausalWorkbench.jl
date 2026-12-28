@@ -116,6 +116,35 @@ import Bonito
 
         res_cond = diagnose_longitudinal_query(u22, q; conditioning = [:W, :L])
         @test !isempty(res_cond.blocked_edges)
+
+        latent_spec = TemporalDAGSpec(
+            nodes = [TemporalNodeSpec(:U), TemporalNodeSpec(:A), TemporalNodeSpec(:Y)],
+            edges = [LaggedEdge(:U, :A, 0), LaggedEdge(:U, :Y, 0), LaggedEdge(:A, :Y, 0)],
+        )
+        latent_unrolling = unroll_temporal_dag(latent_spec, 0)
+        latent_result = diagnose_longitudinal_query(
+            latent_unrolling, :A, 0, :Y, 0; latent = [:U],
+        )
+        @test latent_result.point_identifiable === false
+        @test isempty(latent_result.point_adjustment)
+        @test latent_result.unrestricted_point_identifiable === true
+        @test latent_result.unrestricted_point_adjustment == ["U[0]"]
+        @test any(contains("declared latent node"), latent_result.diagnostics)
+
+        measured_spec = TemporalDAGSpec(
+            nodes = [TemporalNodeSpec(:U), TemporalNodeSpec(:W), TemporalNodeSpec(:A), TemporalNodeSpec(:Y)],
+            edges = [
+                LaggedEdge(:U, :A, 0), LaggedEdge(:U, :W, 0),
+                LaggedEdge(:W, :Y, 0), LaggedEdge(:A, :Y, 0),
+            ],
+        )
+        measured_unrolling = unroll_temporal_dag(measured_spec, 0)
+        measured_result = diagnose_longitudinal_query(
+            measured_unrolling, :A, 0, :Y, 0; latent = [:U],
+        )
+        @test measured_result.point_identifiable === true
+        @test measured_result.point_adjustment == ["W[0]"]
+        @test measured_result.unrestricted_point_adjustment == ["U[0]"]
     end
 
     @testset "Temporal Julia code export" begin

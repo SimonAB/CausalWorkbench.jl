@@ -295,6 +295,31 @@ import Bonito
         # Paired SE is much smaller than marginal treated SE due to shared base trajectory
         @test all(pe.se .< bands_paired.se)
 
+        # Equal RNG seeds reproduce rows but each rollout receives a distinct
+        # draw-batch identity. Pairing within one rollout is valid; pairing
+        # across independently produced batches is refused.
+        rollout_step(state, arm, θ, k, step_rng) = state + arm + randn(step_rng)
+        batch_a = simulate_counterfactual_trajectories(
+            _ -> 0.0, 0.0, [:control => 0.0, :treated => 1.0];
+            horizon = 2, step_fn = rollout_step, n_draws = 40,
+            rng = MersenneTwister(719),
+        )
+        batch_b = simulate_counterfactual_trajectories(
+            _ -> 0.0, 0.0, [:control => 0.0, :treated => 1.0];
+            horizon = 2, step_fn = rollout_step, n_draws = 40,
+            rng = MersenneTwister(719),
+        )
+        treated_a = batch_a.trajectories[:treated]
+        control_a = batch_a.trajectories[:control]
+        treated_b = batch_b.trajectories[:treated]
+        @test treated_a.rows == treated_b.rows
+        @test batch_a.metadata.draw_batch != batch_b.metadata.draw_batch
+        same_batch = workbench_trajectory_bands(treated_a; paired_reference = control_a, n_sim = 40)
+        separate_batch = workbench_trajectory_bands(treated_a; paired_reference = treated_b, n_sim = 40)
+        @test same_batch.paired_effect_available === true
+        @test separate_batch.paired_effect_available === false
+        @test occursin("draw_batch", separate_batch.paired_effect.reason)
+
         # Refusal cases for paired_reference
         # 1. Marginal / unretained rows
         bands_unret = workbench_trajectory_bands(u_trt; paired_reference = u_analytic)

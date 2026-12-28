@@ -17,6 +17,10 @@ medium-sized temporal DAGs retain causal and biasing edge lists. For the core
 types and indexing rules, see
 [Unrolling and querying in CausalDynamics](https://simonab.github.io/CausalDynamics.jl/dev/api/time_graphs/#Unrolling-and-querying).
 
+The `point_identifiable` and `point_adjustment` fields honour declared latent
+nodes. The unrestricted graph-only calculation is exposed separately as
+`unrestricted_point_identifiable` and `unrestricted_point_adjustment`.
+
 ```@docs
 to_temporal_spec
 from_temporal_spec
