@@ -43,7 +43,10 @@ include("quarto_export.jl")
 include("dynamic_panel.jl")
 export DynamicWorkbenchSession, dynamic_model_payload, dynamic_model_command!, dynamic_model_panel, export_dynamic_widget
 include("mcp_bridge.jl")
+include("terminal_qr.jl")
 include("shared_workbench.jl")
+include("project_script.jl")
+include("project_panel.jl")
 
 function __init__()
     DAGMakie._STUDIO_ENHANCER[] = _workbench_dag_studio
@@ -66,8 +69,12 @@ export workbench_uncertainty_summary, compare_policies_workbench, workbench_traj
 export workbench_uncertainty_payload, to_uncertainty_julia_code
 export SharedWorkbenchRoom, SharedWorkbenchHandle, save_room, load_room
 export dispatch_shared_command!, shared_workbench, share_workbench
+export qr_matrix, terminal_qr, print_terminal_qr, qr_svg
 export temporal_panel, simulation_panel, data_panel, workbench_drawer_panel
 export enable_temporal_feedback!, causal_workbench, dag_studio
+export CDCS_DAG_BEGIN, CDCS_DAG_END, dag_script_filename, to_project_julia_code
+export save_dag_script, load_dag_script, load_workbench_file
+export dag_templates, dag_template, canvas_status_summary, project_script_panel
 
 using PrecompileTools: @setup_workload, @compile_workload
 

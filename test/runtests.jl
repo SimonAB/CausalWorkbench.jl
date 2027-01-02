@@ -24,6 +24,8 @@ import Bonito
     include("test_uncertainty_bridge.jl")
     include("data_panel_routes.jl")
     include("test_simulation_schedule.jl")
+    include("test_project_script.jl")
+    include("test_terminal_qr.jl")
     # Classic treatment-confounder feedback: A_t -> L_{t+1}, L_t -> A_t, L_t -> Y_t, A_t -> Y_{t+1}
     state = DAGState(; graph_kind = :digraph)
     apply_command!(state, AddNode(NodeID("G"), "Genotype"; position = (0.0, 3.0),

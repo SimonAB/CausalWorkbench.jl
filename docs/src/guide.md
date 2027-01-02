@@ -127,22 +127,37 @@ mediator–outcome confounding, specify the intermediate history in
 ## Open a Studio session
 
 Loading `CausalWorkbench` alongside `DAGMakie` and `Bonito` registers an
-enhancer hook so `dag_studio(...)` dispatches cleanly on what you pass:
+enhancer hook so `dag_studio(...)` dispatches cleanly on what you pass, while
+[`causal_workbench`](@ref) adds the Stage-1 project script bar and starter
+ecological templates:
 
 | Call | Behaviour |
 | --- | --- |
+| `causal_workbench(; template = :recapture_selection, project = "Apodemus", name = "Recapture")` | Launches on `port = 8091` with **Analysis tools** collapsed, the live identifiability badge, starter template loader, and **Save .jl Script** bar (`apodemus_recapture.jl`, or `dag_01.jl` by default). |
+| `causal_workbench("apodemus_recapture.jl")` | Loads an existing `.jl` script (preserving custom code outside `# === BEGIN/END CDCS DAG ===` when re-saved), `.json` room, or `.tldr` file (`load_workbench_file`). Pass `qr = true` to print the local URL as a terminal QR code. |
 | `dag_studio()` | Opens the graph canvas with **Analysis tools** collapsed. |
 | `dag_studio(state; temporal = true)` | Opens **Analysis tools** on **Time**. |
 | `dag_studio(spec::TemporalDAGSpec; horizon = 3)` | Converts a `CausalDynamics.TemporalDAGSpec` via `from_temporal_spec` and opens the full workbench. |
 | `dag_studio(u::TemporalUnrolling; horizon_builder = nothing)` | Opens an exact pre-unrolled `:dag` via `from_temporal_unrolling` without generic re-unrolling or fabricated mechanisms; surfaces `unmeasured_prebaseline` warnings and invokes `horizon_builder(h)` when supplied. |
 | `dag_studio(state, df::DataFrame)` | Opens with data falsification and certificate-gated `CausalTargeted.jl` LMTP estimation bound to `df`. |
-| `dag_studio(state; share = :funnel)` | Starts a live multi-editor room behind Tailscale Funnel with an auto-generated `?token=` URL. |
+| `dag_studio(state; share = :funnel)` | Starts a live multi-editor room behind Tailscale Funnel with an auto-generated `?token=` URL and terminal QR code (`qr = :auto`). |
 
-### Choose a tool
+### Top bar & choosing a tool
 
-Use **Analysis tools** in the top bar to show or hide the tools alongside the
-graph. The colour selector follows your system by default. On a narrow screen,
-**Go to tools** moves focus below the canvas.
+The top bar provides:
+
+- **Templates** dropdown to load any of the six starter ecological DAGs from
+  [`dag_templates`](@ref) (`:blank`, `:confounded`, `:recapture_selection`,
+  `:longitudinal`, `:mediation`, `:interference`).
+- **Analysis tools** toggle (collapsed by default in `causal_workbench` and
+  plain static `dag_studio()`) to show or hide the tool drawer alongside the
+  canvas.
+- **Go to tools ↓** button on narrow screens (when **Analysis tools** is open)
+  to jump straight to the active tool tab below the canvas.
+- **Share link** popover always showing the public URL (with **Copy link**,
+  mobile native **Share…** when supported, an inline scannable QR code via
+  [`qr_svg`](@ref), and **Save QR (PNG)** / **Save QR (SVG)**).
+- **Theme** selector (`System`, `Light`, `Dark`; follows your system by default).
 
 **Time** shows the unrolled graph. **Simulate** compares a unit under two
 regimes. **Data** checks the graph against observations and opens first when

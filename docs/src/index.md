@@ -87,9 +87,17 @@ The workbench provides:
   BH-FDR adjustment, and certificate-gated `CausalTargeted.jl` LMTP estimation.
 - **Zero-Server Quarto Widgets**: self-contained interactive HTML/SVG/JS
   exports (`export_quarto_widget`, `write_quarto_widget`) for books and papers.
-- **Live Multi-Editor Sharing**: shared Bonito rooms (`SharedWorkbenchRoom`)
-  with automatic Tailscale Funnel / Serve integration and `?token=` access
-  guards.
+- **Stage-1 Canvas-to-Script Workflow**: launch from a starter ecological
+  template or existing `.jl`, `.json`, or `.tldr` file (`causal_workbench`,
+  `dag_templates`, `load_workbench_file`), inspect live identifiability
+  status (`canvas_status_summary`), and save standalone Julia scripts
+  (`save_dag_script`, `to_project_julia_code`) that preserve hand-written code
+  outside the `# === BEGIN/END CDCS DAG ===` fence.
+- **Live Multi-Editor Sharing & QR Codes**: shared Bonito rooms (`SharedWorkbenchRoom`)
+  with automatic Tailscale Funnel / Serve integration, `?token=` access
+  guards, a browser **Share link** popover (copy, native share, inline QR,
+  PNG/SVG download), and zero-dependency terminal QR printing
+  (`print_terminal_qr`, `qr = :auto` in `share_workbench`).
 - **Local MCP / JSON-RPC 2.0 Agent Bus**: 16-tool command interface
   (`WorkbenchAgentSession`, `serve_mcp_stdio`) for scriptable and
   agent-assisted causal modelling.
@@ -102,6 +110,9 @@ pedagogical implementation.
 ```julia
 using DAGMakie, CausalWorkbench, Bonito
 
-# Start with a clean static DAG Studio and open the Temporal panel.
-srv = dag_studio()
+# Launch the Stage-1 workbench with starter templates and fenced .jl script export:
+srv = causal_workbench(; template = :recapture_selection, project = "Apodemus", name = "Recapture")
+
+# Or start directly with a clean static DAG Studio:
+# srv = dag_studio()
 ```

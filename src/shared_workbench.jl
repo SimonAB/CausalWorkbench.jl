@@ -290,7 +290,8 @@ function _shared_workbench_app(
     room::SharedWorkbenchRoom;
     horizon::Int = 3,
     title::AbstractString = "Shared Causal Workbench",
-    initial_open::Bool = true,
+    initial_open::Bool = false,
+    share_url::Union{Nothing, AbstractString} = nothing,
 )
     ext = Base.get_extension(DAGMakie, :DAGMakieBonitoExt)
     js_paths = isdefined(ext, :studio_js_assets) ?
@@ -298,7 +299,13 @@ function _shared_workbench_app(
         [joinpath(ext.ASSETS, "scm_notation.js"), joinpath(ext.ASSETS, "studio.js")]
     script = Bonito.JSCode([Bonito.JSString(join(read.(js_paths, String), "\n"))])
     style = read(joinpath(ext.ASSETS, "studio.css"), String)
-    drawer = workbench_drawer_panel(; horizon = horizon, data = room.data, initial_open = initial_open, room = room)
+    drawer = workbench_drawer_panel(;
+        horizon = horizon,
+        data = room.data,
+        initial_open = initial_open,
+        room = room,
+        share_url = share_url,
+    )
 
     return Bonito.App(; title = String(title)) do session, request
         if !_check_room_token(room, request)
@@ -369,7 +376,9 @@ function shared_workbench(
     title::AbstractString = "Shared Causal Workbench",
 )
     1 <= port <= 65535 || throw(ArgumentError("port must lie in 1:65535."))
-    app = _shared_workbench_app(room; horizon, title)
+    suffix = room.token === nothing ? "" : "/?token=$(room.token)"
+    share_url = proxy_url === nothing ? "http://127.0.0.1:$port$suffix" : rstrip(String(proxy_url), '/') * suffix
+    app = _shared_workbench_app(room; horizon, title, share_url)
     # Bonito treats "" as "use local listen URL"; `nothing` crashes in join_url/rstrip.
     purl = proxy_url === nothing ? "" : rstrip(String(proxy_url), '/')
     return Bonito.Server(app, "127.0.0.1", port; proxy_url = purl)
@@ -470,7 +479,8 @@ end
 """
     share_workbench(state = DAGState(; graph_kind = :digraph);
         mode = :funnel, port = 8091, horizon = 3, data = nothing,
-        token = :auto, persist_path = nothing, title = "Shared Causal Workbench")
+        token = :auto, persist_path = nothing, title = "Shared Causal Workbench",
+        qr = :auto)
         -> SharedWorkbenchHandle
 
 One-call launcher to start a collaborative Causal Workbench and optionally
@@ -478,6 +488,7 @@ expose it over HTTPS via Tailscale directly from Julia:
 - `mode = :funnel`: public HTTPS via `tailscale funnel --bg <port>` (collaborators need no Tailscale; auto-generates a `?token=` guard by default).
 - `mode = :serve`: private HTTPS via `tailscale serve --bg <port>` (tailnet members only).
 - `mode = :local`: local-only `http://127.0.0.1:<port>` (no Tailscale required).
+- `qr`: `:auto` prints a terminal QR code for `public_url` whenever Tailscale proxying is active (`:serve` or `:funnel`), or pass `true`/`false` explicitly.
 
 Call `close(handle)` to switch both the server and Tailscale off cleanly.
 """
@@ -490,9 +501,12 @@ function share_workbench(
     token::Union{Nothing, Symbol, AbstractString} = :auto,
     persist_path::Union{Nothing, AbstractString} = nothing,
     title::AbstractString = "Shared Causal Workbench",
+    qr::Union{Bool, Symbol} = :auto,
 )
     mode in (:local, :serve, :funnel) ||
         throw(ArgumentError("mode must be :local, :serve, or :funnel, got $(repr(mode))."))
+    qr === :auto || qr isa Bool ||
+        throw(ArgumentError("qr must be a Bool or :auto, got $(repr(qr))."))
     resolved_token = if token === :auto
         mode === :funnel ? _random_room_token() : nothing
     elseif token === nothing
@@ -535,6 +549,10 @@ function share_workbench(
     println("  URL:   ", public_url)
     proxy_url !== nothing && println("  Local: ", local_url)
     println("  Stop:  close(handle)")
+    if (qr === :auto ? (proxy_url !== nothing) : Bool(qr))
+        println("  QR code (scan to open):")
+        print_terminal_qr(public_url)
+    end
     return handle
 end
 
@@ -554,6 +572,7 @@ function _workbench_active_panels(
     horizon_builder::Union{Nothing, Function} = nothing,
     data::Union{Nothing, DataFrames.DataFrame} = nothing,
     initial_query = nothing,
+    share_url::Union{Nothing, AbstractString} = nothing,
 )
     is_pre_unrolled = pre_unrolled || any(
         n -> get(n.metadata, :pre_unrolled, false) === true,
@@ -583,7 +602,7 @@ function _workbench_active_panels(
         show_data && push!(pre_panels, data_panel(data), _observation_panel(data; standalone = true))
         return pre_panels, initial_open
     else
-        return Function[workbench_drawer_panel(; horizon = h, data = data, initial_open = initial_open)], initial_open
+        return Function[workbench_drawer_panel(; horizon = h, data = data, initial_open = initial_open, share_url = share_url)], initial_open
     end
 end
 
@@ -604,6 +623,7 @@ function _workbench_dag_studio(
     proxy_url::Union{Nothing, AbstractString} = nothing,
     observation = nothing,
     observation_monochrome::Bool = false,
+    qr::Union{Bool, Symbol} = :auto,
 )
     share in (:none, :local, :serve, :funnel) ||
         throw(ArgumentError("share must be :none, :local, :serve, or :funnel, got $(repr(share))."))
@@ -612,6 +632,7 @@ function _workbench_dag_studio(
     active_panels, initial_open = _workbench_active_panels(
         state;
         panels, horizon, temporal, pre_unrolled, horizon_builder, data, initial_query,
+        share_url = "http://127.0.0.1:$port",
     )
 
     if share !== :none
@@ -629,6 +650,7 @@ function _workbench_dag_studio(
             token,
             persist_path,
             title = title == "Causal DAG Studio" ? "Shared Causal Workbench" : title,
+            qr,
         )
     end
 

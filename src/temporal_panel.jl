@@ -201,7 +201,8 @@ function _restore_temporal_support_in_place!(state::DAGState, stash::Dict{NodeID
 end
 
 """
-    workbench_drawer_panel(; horizon = 3, data = nothing, initial_open = false, room = nothing)
+    workbench_drawer_panel(; horizon = 3, data = nothing, initial_open = false,
+        room = nothing, dynamic_model = nothing, share_url = nothing)
 
 Return a `DAGMakie` studio side-panel constructor that wraps the Temporal
 Unrolling, Executable Simulation, Data/LMTP and local Observation & Measurement panels in a live-toggleable
@@ -224,8 +225,24 @@ function workbench_drawer_panel(;
     initial_open::Bool = false,
     room = nothing,
     dynamic_model = nothing,
+    share_url::Union{Nothing, AbstractString} = nothing,
 )
     0 <= horizon <= 20 || throw(ArgumentError("horizon must lie in 0:20."))
+    resolved_share_url = if share_url === nothing
+        nothing
+    else
+        cleaned = strip(String(share_url))
+        isempty(cleaned) ? nothing : cleaned
+    end
+    qr_svg_str = if resolved_share_url === nothing
+        nothing
+    else
+        try
+            qr_svg(resolved_share_url)
+        catch err
+            err isa ArgumentError ? nothing : rethrow()
+        end
+    end
     t_panel = temporal_panel(horizon)
     s_panel = simulation_panel(horizon)
     d_panel = data_panel(data)
@@ -370,21 +387,130 @@ function workbench_drawer_panel(;
             end
         end
 
+        template_obs = Observable("")
+        on(session, template_obs) do raw
+            isempty(raw) && return
+            try
+                msg = Bonito.JSON.parse(raw)
+                kind_str = strip(string(get(msg, "template", "")))
+                isempty(kind_str) && return
+                kind = Symbol(kind_str)
+                new_state = dag_template(kind)
+                if room !== nothing
+                    lock(room.lock) do
+                        apply_command!(room.studio.state, ext.ImportGraph(new_state))
+                    end
+                    empty!(stashed_supports)
+                    auto_promoted[] = false
+                    syncing[] = true
+                    try
+                        _broadcast_shared_snapshot!(room, string(session.id))
+                    finally
+                        syncing[] = false
+                    end
+                else
+                    snap = lock(studio.lock) do
+                        apply_command!(studio.state, ext.ImportGraph(new_state))
+                        ext.studio_snapshot(studio)
+                    end
+                    empty!(stashed_supports)
+                    auto_promoted[] = false
+                    syncing[] = true
+                    try
+                        responses[] = Bonito.JSON.json((; imported = true, snapshot = snap))
+                    finally
+                        syncing[] = false
+                    end
+                end
+            catch err
+                @warn "Failed to load DAG template" exception = (err, catch_backtrace())
+            end
+        end
+
+        template_select = DOM.select(
+            DOM.option("Templates"; value = "", disabled = true, selected = true, hidden = true),
+            [DOM.option(lbl; value = String(k)) for (k, lbl) in dag_templates()]...;
+            class = "cw-template-select",
+            var"aria-label" = "Load DAG template",
+        )
+
         toggle_input = if initial_open
             DOM.input(; type = "checkbox", class = "cw-drawer-toggle", checked = true)
         else
             DOM.input(; type = "checkbox", class = "cw-drawer-toggle")
         end
 
+        toggle_class = initial_open ? "cw-toggle-pill cw-toggle-pill-active" : "cw-toggle-pill"
+        share_btn_kwargs = resolved_share_url === nothing ?
+            (; type = "button", class = "cw-share-btn", title = "Share canvas link & QR code",
+               var"aria-expanded" = "false", var"aria-haspopup" = "dialog") :
+            (; type = "button", class = "cw-share-btn", title = "Share canvas link & QR code",
+               var"aria-expanded" = "false", var"aria-haspopup" = "dialog",
+               var"data-share-url" = resolved_share_url)
+        share_btn = DOM.button("Share link"; share_btn_kwargs...)
+        share_url_input = DOM.input(;
+            type = "text",
+            class = "cw-share-url-input",
+            readonly = true,
+            value = something(resolved_share_url, ""),
+            var"aria-label" = "Shareable URL",
+        )
+        share_actions = DOM.div(
+            DOM.button("Copy link"; type = "button", class = "cw-share-copy"),
+            DOM.button("Share…"; type = "button", class = "cw-share-native", hidden = true);
+            class = "cw-share-actions",
+        )
+        share_qr_node = if qr_svg_str === nothing
+            DOM.div(; class = "cw-share-qr", hidden = true)
+        elseif isdefined(Bonito, :RawHTML)
+            DOM.div(Bonito.RawHTML(qr_svg_str); class = "cw-share-qr")
+        else
+            DOM.div(; class = "cw-share-qr", var"data-qr-svg" = qr_svg_str)
+        end
+        share_qr_actions = if qr_svg_str === nothing
+            DOM.div(
+                DOM.button("Save QR (PNG)"; type = "button", class = "cw-share-save-png"),
+                DOM.button("Save QR (SVG)"; type = "button", class = "cw-share-save-svg");
+                class = "cw-share-qr-actions",
+                hidden = true,
+            )
+        else
+            DOM.div(
+                DOM.button("Save QR (PNG)"; type = "button", class = "cw-share-save-png"),
+                DOM.button("Save QR (SVG)"; type = "button", class = "cw-share-save-svg");
+                class = "cw-share-qr-actions",
+            )
+        end
+        share_popover = DOM.div(
+            DOM.div("Share canvas"; class = "cw-share-popover-title"),
+            share_url_input,
+            share_actions,
+            share_qr_node,
+            share_qr_actions;
+            class = "cw-share-popover",
+            hidden = true,
+            role = "dialog",
+            var"aria-label" = "Share canvas",
+        )
+        share_wrap = if resolved_share_url === nothing
+            DOM.div(share_btn, share_popover; class = "cw-share-wrap")
+        else
+            DOM.div(share_btn, share_popover; class = "cw-share-wrap", var"data-share-url" = resolved_share_url)
+        end
         bar = DOM.div(
-            DOM.label(
-                toggle_input,
-                DOM.span("Analysis tools");
-                class = "cw-toggle-pill",
-            ),
-            DOM.span(initial_open ? "On" : "Off";
-                class = initial_open ? "cw-drawer-status cw-drawer-status-on" : "cw-drawer-status"),
-            ; class = "cw-drawer-bar",
+            DOM.div(
+                template_select,
+                DOM.label(
+                    toggle_input,
+                    DOM.span("Analysis tools");
+                    class = toggle_class,
+                ),
+                DOM.span(initial_open ? "On" : "Off";
+                    class = initial_open ? "cw-drawer-status cw-drawer-status-on" : "cw-drawer-status"),
+                share_wrap;
+                class = "cw-drawer-controls",
+            );
+            class = "cw-drawer-bar",
         )
 
         nudge = DOM.div(
@@ -425,7 +551,7 @@ function workbench_drawer_panel(;
         Bonito.onload(session, wrapper, js"""
             (element) => {
                 $(drawer_script)
-                mountWorkbenchDrawer(element, $(initial_open), $(feedback_req), $(drawer_toggle), $(commands), $(responses));
+                mountWorkbenchDrawer(element, $(initial_open), $(feedback_req), $(drawer_toggle), $(commands), $(responses), $(template_obs));
             }
         """)
 
@@ -512,28 +638,4 @@ function _pre_unrolled_panel(;
         """)
         return DOM.div(DOM.style(style), host)
     end
-end
-
-"""
-    causal_workbench(state::DAGState = DAGState(; graph_kind = :digraph);
-        port = 8091, horizon = 3, data = nothing)
-
-Launch the interactive Causal Workbench at `http://127.0.0.1:port`, mounting
-`DAGMakie`'s 60fps SVG DAG Studio beside the `CausalDynamics` temporal
-unrolling, executable simulation, and data/estimation panels. Close with
-`close(server)`.
-"""
-function causal_workbench(
-    state::DAGState = DAGState(; graph_kind = :digraph);
-    port::Int = 8091,
-    horizon::Int = 3,
-    data::Union{Nothing, DataFrames.DataFrame} = nothing,
-)
-    drawer = workbench_drawer_panel(; horizon = horizon, data = data, initial_open = true)
-    return dag_studio(
-        state;
-        port = port,
-        panels = [drawer],
-        title = "Causal Workbench",
-    )
 end

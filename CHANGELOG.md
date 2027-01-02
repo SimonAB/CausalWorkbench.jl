@@ -5,7 +5,22 @@ All notable changes to CausalWorkbench.jl will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 0.3.7
+## [0.3.8] - 2027-01-02
+
+### Added
+
+- **Stage-1 canvas-to-script workflow** (`src/project_script.jl`, `src/project_panel.jl`):
+  - `causal_workbench(; template, project, name, dir, script_path, qr)` and `causal_workbench(path)` for launching from a starter template or loading `.jl`, `.json`, or `.tldr` files (`load_workbench_file`).
+  - Fenced script export and round-trip loading (`to_project_julia_code`, `save_dag_script`, `load_dag_script`, `dag_script_filename`) that preserve hand-written Julia code outside `# === BEGIN CDCS DAG ===` / `# === END CDCS DAG ===` (`CDCS_DAG_BEGIN`, `CDCS_DAG_END`).
+  - Six starter ecological DAG templates (`dag_templates()`, `dag_template(kind)`), live identifiability badge summaries (`canvas_status_summary`), and `project_script_panel`.
+- **Top-bar UX and Share link popover** (`src/temporal_panel.jl`, `assets/workbench_drawer.js`, `assets/workspace.css`):
+  - `Templates` dropdown, `Analysis tools` toggle (collapsed by default in `causal_workbench` and plain static `dag_studio()`), `Go to tools ↓` jump button on narrow screens when tools are open, and `Theme` selector (`System`, `Light`, `Dark`).
+  - **Share link** popover always resolving to the public URL, with **Copy link**, mobile native **Share…**, inline scannable QR code (`qr_svg`), and **Save QR (PNG)** / **Save QR (SVG)**.
+- **Zero-dependency QR code encoder & renderer** (`src/terminal_qr.jl`):
+  - `qr_matrix`, `terminal_qr`, `print_terminal_qr`, and `qr_svg` (ISO/IEC 18004 Byte mode, Level L, Versions 1–10).
+  - Auto-prints a scannable terminal QR code in `share_workbench(..., qr = :auto)` when sharing remotely via Tailscale Serve or Funnel, and supports `qr = true` in `causal_workbench`.
+
+## [0.3.7]
 
 - Distinguish measured-data identification from unrestricted adjustment involving latent variables. Require the corrected trajectory batch identifiers in CausalDynamics.
 

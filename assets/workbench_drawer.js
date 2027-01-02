@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Collapsible Temporal Workbench drawer controller + lag/cycle smart triggers.
 
-function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs, commandsObs, responsesObs) {
+function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs, commandsObs, responsesObs, templateObs = null) {
     if (!root) return;
     const bar = root.querySelector(".cw-drawer-bar");
+    const templateSelect = bar ? bar.querySelector(".cw-template-select") : null;
     const toggle = root.querySelector(".cw-drawer-toggle");
+    const togglePill = root.querySelector(".cw-toggle-pill");
     const statusBadge = root.querySelector(".cw-drawer-status");
+    const shareWrap = root.querySelector(".cw-share-wrap");
+    const shareBtn = root.querySelector(".cw-share-btn");
+    const sharePopover = root.querySelector(".cw-share-popover");
+    const shareUrlInput = root.querySelector(".cw-share-url-input");
+    const shareCopyBtn = root.querySelector(".cw-share-copy");
+    const shareNativeBtn = root.querySelector(".cw-share-native");
+    const shareQr = root.querySelector(".cw-share-qr");
+    const shareQrActions = root.querySelector(".cw-share-qr-actions");
+    const shareSavePngBtn = root.querySelector(".cw-share-save-png");
+    const shareSaveSvgBtn = root.querySelector(".cw-share-save-svg");
     const body = root.querySelector(".cw-drawer-body");
     const nudge = root.querySelector(".cw-nudge");
     const nudgeText = root.querySelector(".cw-nudge-text");
@@ -18,6 +30,7 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
     let pendingNudge = null;
     let nudgeSeq = 0;
     let toggleSeq = 0;
+    let templateSeq = 0;
 
     function layoutEl() {
         return root.closest(".dag-workbench-layout");
@@ -84,26 +97,41 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
     toggle?.setAttribute("aria-controls",body.id);
     selectTool(buttons.has("paths")?"paths":root.classList.contains("cw-has-data")?"data":"time");
 
+    let jumpBtn = null;
     if(layout) {
         layout.classList.add("cw-workspace");
         const title=document.createElement("strong");
         title.className="cw-title";
         title.textContent="Causal Workbench";
         const theme=document.createElement("select");
+        theme.className="cw-theme-select";
         theme.setAttribute("aria-label","Colour theme");
+        const placeholder=new Option("Theme","",true,true);
+        placeholder.disabled=true;
+        placeholder.hidden=true;
+        theme.add(placeholder);
         for(const name of ["System","Light","Dark"]) theme.add(new Option(name,name.toLowerCase()));
-        theme.onchange=()=>{ layout.dataset.theme=theme.value; };
+        theme.onchange=()=>{ if(theme.value) layout.dataset.theme=theme.value; };
         const jump=document.createElement("button");
         jump.type="button";
         jump.className="cw-jump";
         jump.textContent="Go to tools ↓";
+        jump.hidden=!isOpen;
         jump.onclick=()=>{
             applyOpenState(true,true);
             tabs.querySelector('[aria-selected="true"]').focus();
             tabs.scrollIntoView({block:"start"});
         };
+        jumpBtn=jump;
         bar.prepend(title);
-        bar.append(jump,theme);
+        const controls=bar.querySelector(".cw-drawer-controls") || bar;
+        const shareWrapEl=controls.querySelector(".cw-share-wrap");
+        if(shareWrapEl) {
+            controls.insertBefore(jump,shareWrapEl);
+        } else {
+            controls.append(jump);
+        }
+        controls.append(theme);
         layout.prepend(bar,nudge);
     }
     // Bind the existing grid labels even when a panel is mounted after the drawer.
@@ -126,6 +154,8 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
     function applyOpenState(open, notifyServer) {
         isOpen = Boolean(open);
         if (toggle) toggle.checked = isOpen;
+        if (togglePill) togglePill.classList.toggle("cw-toggle-pill-active", isOpen);
+        if (jumpBtn) jumpBtn.hidden = !isOpen;
         if (body) body.hidden = !isOpen;
         root.classList.toggle("cw-drawer-is-collapsed", !isOpen);
         const layout = layoutEl();
@@ -162,6 +192,247 @@ function mountWorkbenchDrawer(root, initialOpen, feedbackReqObs, drawerToggleObs
 
     if (toggle) {
         toggle.addEventListener("change", () => applyOpenState(toggle.checked, true));
+    }
+
+    if (templateSelect) {
+        templateSelect.addEventListener("change", () => {
+            const kind = templateSelect.value;
+            if (kind && templateObs) {
+                templateObs.notify(JSON.stringify({ template: kind, seq: ++templateSeq }));
+            }
+            templateSelect.value = "";
+        });
+    }
+
+    if (shareBtn) {
+        const copyTarget = shareCopyBtn || shareBtn;
+        const defaultCopyLabel = copyTarget.textContent || (shareCopyBtn ? "Copy link" : "Share link");
+        let resetTimer = null;
+
+        function resolveShareUrl() {
+            const fromBtn = shareBtn.dataset && shareBtn.dataset.shareUrl ? shareBtn.dataset.shareUrl.trim() : "";
+            const fromWrap = shareWrap && shareWrap.dataset && shareWrap.dataset.shareUrl ? shareWrap.dataset.shareUrl.trim() : "";
+            return fromBtn || fromWrap || window.location.href;
+        }
+
+        if (shareUrlInput) {
+            shareUrlInput.value = resolveShareUrl();
+            shareUrlInput.addEventListener("focus", () => shareUrlInput.select());
+            shareUrlInput.addEventListener("click", () => shareUrlInput.select());
+        }
+
+        if (shareQr && !shareQr.querySelector("svg") && shareQr.dataset.qrSvg) {
+            try {
+                const doc = new DOMParser().parseFromString(shareQr.dataset.qrSvg, "image/svg+xml");
+                const parsedSvg = doc && doc.documentElement;
+                if (parsedSvg && parsedSvg.nodeName.toLowerCase() === "svg" && !doc.querySelector("parsererror")) {
+                    shareQr.replaceChildren(document.importNode(parsedSvg, true));
+                } else {
+                    shareQr.innerHTML = shareQr.dataset.qrSvg;
+                }
+            } catch (_) {
+                shareQr.innerHTML = shareQr.dataset.qrSvg;
+            }
+        }
+        const hasQrSvg = Boolean(shareQr && shareQr.querySelector("svg"));
+        if (shareQr) shareQr.hidden = !hasQrSvg;
+        if (shareQrActions) shareQrActions.hidden = !hasQrSvg;
+
+        function setSharePopoverOpen(open) {
+            if (!sharePopover) return;
+            const next = Boolean(open);
+            if (next && shareUrlInput) {
+                shareUrlInput.value = resolveShareUrl();
+            }
+            sharePopover.hidden = !next;
+            shareBtn.setAttribute("aria-expanded", String(next));
+        }
+
+        function showCopiedFeedback() {
+            if (resetTimer !== null) {
+                clearTimeout(resetTimer);
+            }
+            copyTarget.textContent = "Copied!";
+            copyTarget.classList.add("cw-share-copied");
+            copyTarget.setAttribute("data-copied", "true");
+            resetTimer = setTimeout(() => {
+                copyTarget.textContent = defaultCopyLabel;
+                copyTarget.classList.remove("cw-share-copied");
+                copyTarget.removeAttribute("data-copied");
+                resetTimer = null;
+            }, 2000);
+        }
+
+        function fallbackCopyText(text) {
+            if (!document.body) return false;
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.top = "-9999px";
+            ta.style.left = "-9999px";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            if (typeof ta.setSelectionRange === "function") {
+                ta.setSelectionRange(0, text.length);
+            }
+            let ok = false;
+            try {
+                ok = document.execCommand("copy");
+            } catch (_) {
+                ok = false;
+            }
+            document.body.removeChild(ta);
+            if (typeof copyTarget.focus === "function") {
+                copyTarget.focus({ preventScroll: true });
+            }
+            return ok;
+        }
+
+        async function copyUrlToClipboard(url) {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                try {
+                    await navigator.clipboard.writeText(url);
+                    showCopiedFeedback();
+                    return;
+                } catch (_) {
+                    // Fall back to hidden-textarea copy for non-HTTPS/restricted contexts
+                }
+            }
+            if (fallbackCopyText(url)) {
+                showCopiedFeedback();
+            }
+        }
+
+        function downloadBlob(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = filename;
+            link.style.display = "none";
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        function getQrSvgMarkup() {
+            const svgEl = shareQr ? shareQr.querySelector("svg") : null;
+            if (!svgEl) return null;
+            return new XMLSerializer().serializeToString(svgEl);
+        }
+
+        shareBtn.addEventListener("click", async () => {
+            if (sharePopover) {
+                setSharePopoverOpen(sharePopover.hidden);
+                return;
+            }
+            await copyUrlToClipboard(resolveShareUrl());
+        });
+
+        if (shareCopyBtn) {
+            shareCopyBtn.addEventListener("click", async () => {
+                await copyUrlToClipboard(resolveShareUrl());
+            });
+        }
+
+        if (shareNativeBtn) {
+            const hasNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+            shareNativeBtn.hidden = !hasNativeShare;
+            if (hasNativeShare) {
+                shareNativeBtn.addEventListener("click", async () => {
+                    try {
+                        await navigator.share({
+                            title: document.title || "Causal Workbench",
+                            url: resolveShareUrl(),
+                        });
+                    } catch (_) {
+                        // Ignore user dismissal of native share sheet
+                    }
+                });
+            }
+        }
+
+        if (shareSaveSvgBtn) {
+            shareSaveSvgBtn.addEventListener("click", () => {
+                const svgMarkup = getQrSvgMarkup();
+                if (!svgMarkup) return;
+                downloadBlob(
+                    new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" }),
+                    "causal_workbench_qr.svg",
+                );
+            });
+        }
+
+        if (shareSavePngBtn) {
+            shareSavePngBtn.addEventListener("click", () => {
+                const svgMarkup = getQrSvgMarkup();
+                if (!svgMarkup) return;
+                const svgUrl = URL.createObjectURL(new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" }));
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const size = 512;
+                        const canvas = document.createElement("canvas");
+                        canvas.width = size;
+                        canvas.height = size;
+                        const ctx = canvas.getContext("2d");
+                        if (!ctx) return;
+                        ctx.fillStyle = "#ffffff";
+                        ctx.fillRect(0, 0, size, size);
+                        ctx.imageSmoothingEnabled = false;
+                        ctx.drawImage(img, 0, 0, size, size);
+                        if (typeof canvas.toBlob === "function") {
+                            canvas.toBlob((pngBlob) => {
+                                if (pngBlob) downloadBlob(pngBlob, "causal_workbench_qr.png");
+                            }, "image/png");
+                        } else {
+                            const link = document.createElement("a");
+                            link.href = canvas.toDataURL("image/png");
+                            link.download = "causal_workbench_qr.png";
+                            link.style.display = "none";
+                            document.body.appendChild(link);
+                            link.click();
+                            document.body.removeChild(link);
+                        }
+                    } finally {
+                        URL.revokeObjectURL(svgUrl);
+                    }
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(svgUrl);
+                };
+                img.src = svgUrl;
+            });
+        }
+
+        if (sharePopover) {
+            const onDocClick = (e) => {
+                if (!shareWrap || !shareWrap.isConnected) {
+                    document.removeEventListener("click", onDocClick);
+                    return;
+                }
+                if (!sharePopover.hidden && !shareWrap.contains(e.target)) {
+                    setSharePopoverOpen(false);
+                }
+            };
+            const onDocKeydown = (e) => {
+                if (!shareWrap || !shareWrap.isConnected) {
+                    document.removeEventListener("keydown", onDocKeydown);
+                    return;
+                }
+                if (e.key === "Escape" && !sharePopover.hidden) {
+                    setSharePopoverOpen(false);
+                    if (typeof shareBtn.focus === "function") {
+                        shareBtn.focus({ preventScroll: true });
+                    }
+                }
+            };
+            document.addEventListener("click", onDocClick);
+            document.addEventListener("keydown", onDocKeydown);
+        }
     }
 
     if (nudgeDismiss) {

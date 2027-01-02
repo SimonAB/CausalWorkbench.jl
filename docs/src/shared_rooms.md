@@ -124,10 +124,17 @@ println(handle.url)
 
 With `token = :auto`, `CausalWorkbench.jl` generates a random token
 (`"cdcs-xxxxxxxx"`) and prints the full invite link
-`https://<host>.<tailnet>.ts.net/?token=cdcs-xxxxxxxx`. Collaborators open that
-URL in any modern browser. You can also supply a memorable secret via
-`token = "workshop-2026"`, or disable the token check altogether with
-`token = nothing` (not recommended for public Funnel links).
+`https://<host>.<tailnet>.ts.net/?token=cdcs-xxxxxxxx`. When proxying is active
+(`:serve` or `:funnel`), `share_workbench(...; qr = :auto)` (the default) also
+prints a zero-dependency Unicode QR code to the terminal via
+[`print_terminal_qr`](@ref) (pass `qr = false` to suppress it, or `qr = true`
+to print for `:local` as well). In the browser top bar, **Share link** always
+opens the public URL popover with **Copy link**, mobile native **Share…**, an
+inline scannable QR code ([`qr_svg`](@ref)), and **Save QR (PNG)** /
+**Save QR (SVG)**. Collaborators open the link in any modern browser. You can
+also supply a memorable secret via `token = "workshop-2026"`, or disable the
+token check altogether with `token = nothing` (not recommended for public Funnel
+links).
 
 To attach an observational `DataFrame` for collaborative falsification and
 LMTP estimation, pass `data = df` (or `dag_studio(state, df; share = :serve)`).

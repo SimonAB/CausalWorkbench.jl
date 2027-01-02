@@ -98,6 +98,43 @@ shared_workbench
 share_workbench
 ```
 
+## Stage-1 canvas-to-script workflow
+
+[`causal_workbench`](@ref) launches the browser studio alongside
+[`project_script_panel`](@ref), starter ecological templates
+([`dag_templates`](@ref), [`dag_template`](@ref)), and live identifiability
+status summaries ([`canvas_status_summary`](@ref)). Scripts exported via
+[`to_project_julia_code`](@ref) and [`save_dag_script`](@ref) wrap the graph
+definition between `CDCS_DAG_BEGIN` (`"# === BEGIN CDCS DAG ==="`) and
+`CDCS_DAG_END` (`"# === END CDCS DAG ==="`) so re-saving preserves custom Julia
+code outside the fence. [`load_workbench_file`](@ref) loads `.jl`, `.json`, and
+`.tldr` files.
+
+```@docs
+dag_script_filename
+to_project_julia_code
+save_dag_script
+load_dag_script
+load_workbench_file
+dag_templates
+dag_template
+canvas_status_summary
+project_script_panel
+```
+
+## Terminal and SVG QR codes
+
+Zero-dependency ISO/IEC 18004 Byte-mode Level L QR encoding (Versions 1–10) for
+sharing `share_workbench(..., qr = :auto)` and `causal_workbench(...; qr = true)`
+session URLs in the terminal and in the browser **Share link** popover.
+
+```@docs
+qr_matrix
+terminal_qr
+print_terminal_qr
+qr_svg
+```
+
 ## [Offline widget export](@id offline-widget-export)
 
 The exporter accepts a nonempty grid of horizons in `0:20` and a nonempty grid

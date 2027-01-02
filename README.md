@@ -6,7 +6,7 @@
 
 Part of the [Causal Dynamics of Complex Systems (CDCS)](https://simonab.github.io/cdcs/) Julia package ecosystem. An early draft of [*Causal Dynamics of Complex Systems*](https://simonab.github.io/causal-dynamics-book/) uses the packages as a pedagogical implementation.
 
-CausalWorkbench extends DAGMakie's browser DAG Studio with temporal unrolling, shared-input simulation, observation workflows, data falsification, and certificate-gated estimation. Loading the package extends `dag_studio`. Session setup, shared rooms, and the API live in the [documentation](https://simonab.github.io/CausalWorkbench.jl/dev/).
+CausalWorkbench extends DAGMakie's browser DAG Studio with temporal unrolling, shared-input simulation, observation workflows, data falsification, certificate-gated estimation, a Stage-1 canvas-to-script workflow (`causal_workbench`), and zero-dependency QR code sharing. Loading the package extends `dag_studio`. Session setup, shared rooms, and the API live in the [documentation](https://simonab.github.io/CausalWorkbench.jl/dev/).
 
 > On the Julia **General** registry (`Pkg.add("CausalWorkbench")`). Requires Julia **1.13+**.
 
@@ -30,6 +30,12 @@ API changes are listed in [CHANGELOG.md](CHANGELOG.md).
 ```julia
 using DAGMakie, CausalDynamics, CausalWorkbench, Bonito
 
+# Start from a starter ecological template or open/save a fenced .jl script:
+server = causal_workbench(; template = :recapture_selection, project = "Apodemus", name = "Recapture")
+# Or reopen an existing .jl, .json, or .tldr workbench file:
+# server = causal_workbench("apodemus_recapture.jl")
+
+# Or launch directly from an @dag state with temporal unrolling open:
 state = @dag begin
     G(t) → L(t) → Y(t)
     A(t) → L(t)
@@ -42,7 +48,7 @@ end
 server = dag_studio(state; port = 8091, horizon = 3)
 ```
 
-The [temporal tutorial](https://simonab.github.io/CausalWorkbench.jl/dev/tutorial-temporal/) builds this graph with the node metadata used by the workbench. Shared rooms are described in [Self-hosted rooms](https://simonab.github.io/CausalWorkbench.jl/dev/shared_rooms/).
+In the browser top bar, switch starter graphs with **Templates**, toggle **Analysis tools**, pick a **Theme** (`System` / `Light` / `Dark`), or open **Share link** for a copyable URL and scannable QR code (downloadable as PNG/SVG). Remote rooms started with `share_workbench(...; qr = :auto)` also print a terminal QR code (`print_terminal_qr`). The [temporal tutorial](https://simonab.github.io/CausalWorkbench.jl/dev/tutorial-temporal/) builds the `@dag` example with node metadata, and shared rooms are described in [Self-hosted rooms](https://simonab.github.io/CausalWorkbench.jl/dev/shared_rooms/).
 
 ## Documentation
 
