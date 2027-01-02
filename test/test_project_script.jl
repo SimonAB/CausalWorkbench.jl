@@ -77,7 +77,8 @@ _edge_tuples(s) = [(e.src, e.dst, e.edge_type, e.lag, e.metadata) for e in s.sem
         @test !occursin("CausalTargeted", bare_code)
         @test Meta.parseall(bare_code) isa Expr
 
-        # Direct estimand and intervention preview stay in clean @dag syntax
+        # Direct estimand and intervention preview stay in @dag syntax on DAGMakie >= 0.5.7,
+        # and fall back cleanly to :dagmakie on earlier 0.5.x releases.
         direct_state = deepcopy(dag_template(:mediation))
         apply_command!(direct_state, SetQuery(DAGQuery(
             exposure = [NodeID("A")],
@@ -89,10 +90,14 @@ _edge_tuples(s) = [(e.src, e.dst, e.edge_type, e.lag, e.metadata) for e in s.sem
         @test Meta.parseall(direct_code) isa Expr
         @test occursin(CDCS_DAG_BEGIN, direct_code)
         @test occursin(CDCS_DAG_END, direct_code)
-        @test occursin("@dag begin", direct_code)
-        @test occursin("estimand = :direct", direct_code)
-        @test occursin("intervention_preview = A", direct_code)
-        @test !occursin("AddNode", direct_code)
+        if pkgversion(DAGMakie) >= v"0.5.7"
+            @test occursin("@dag begin", direct_code)
+            @test occursin("estimand = :direct", direct_code)
+            @test occursin("intervention_preview = A", direct_code)
+            @test !occursin("AddNode", direct_code)
+        else
+            @test occursin("AddNode", direct_code)
+        end
 
         # Non-@dag-capable state (e.g. edge metadata) falls back cleanly to :dagmakie
         edge_meta_state = deepcopy(dag_template(:mediation))
